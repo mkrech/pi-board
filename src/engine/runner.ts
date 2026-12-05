@@ -4,9 +4,11 @@
 
 import { randomUUID } from "node:crypto";
 import { buildGate, matchOption } from "../workflow/human.ts";
-import { type Workflow, type WorkflowEdge, type WorkflowNode, bool, int, outgoing, parseDuration, startNode, str } from "../workflow/model.ts";
+import { type Workflow, type WorkflowEdge, type WorkflowNode, bool, graphAttrs, int, outgoing, parseDuration, startNode, str } from "../workflow/model.ts";
 import { type Outcome, type RoutingDirective, extractDirective } from "../workflow/routing.ts";
 import { type StageOutcome, retryTarget, selectNext } from "../workflow/select.ts";
+import { evaluateCondition } from "../workflow/condition.ts";
+import { innermostHouse } from "../workflow/subflow.ts";
 import { parseStylesheet, resolveStyle } from "../workflow/stylesheet.ts";
 import { type TemplateScope, pythonQuote, render, shellQuote } from "../workflow/template.ts";
 import { describePiResources, piResourceArgs, resolvePiResources } from "../workflow/pi-resources.ts";
@@ -34,6 +36,20 @@ export interface RunnerOptions {
   /** Check interval for budget_steer in ms (for tests); default 5000 */
   budgetTickMs?: number;
 }
+
+/** Default for manager.max_cycles: stages a sub-workflow may run per visit (as in Fabro) */
+const DEFAULT_MAX_CYCLES = 1000;
+
+/** Context keys of a sub-workflow (engine-managed, hidden from preambles via internal.*) */
+const subKey = (houseId: string, key: "active" | "inputs" | "goal" | "cycles" | "result" | "since") => `internal.subflow.${houseId}.${key}`;
+
+interface SubflowResult {
+  status: Outcome;
+  reason: string;
+}
+
+/** Shared thread without thread_id: one per run, or per sub-workflow for its nodes */
+const runThread = (node: WorkflowNode) => (node.scope ? `${node.scope.at(-1)}/__run__` : "__run__");
 
 const RETRY_PRESETS: Record<string, number> = { none: 1, standard: 5, aggressive: 5, linear: 3, patient: 3 };
 const MAX_CONTEXT_OUTPUT = 20_000;
@@ -93,6 +109,8 @@ export class WorkflowRunner {
   private readonly executors: Executors;
   private readonly options: RunnerOptions;
   private readonly threads = new Map<string, LlmSession>();
+  /** Rendered stylesheets of sub-workflows with placeholders, by house node */
+  private readonly childSheets = new Map<string, ReturnType<typeof parseStylesheet>>();
   private readonly sessionStats = new Map<LlmSession | string, RunStats>();
   private activeSession: LlmSession | undefined;
   private commandAbort: AbortController | undefined;
@@ -204,11 +222,49 @@ export class WorkflowRunner {
         const node = this.workflow.nodes.get(currentId);
         if (!node) throw new Error(`Node "${currentId}" does not exist`);
 
+        // max_visits on the house node limits the child's runs: checked before the child starts again
+        // (the house node itself is entered only when the child ends)
+        if (node.type === "start" && node.scope) {
+          const house = this.workflow.nodes.get(innermostHouse(node)!)!;
+          const over = this.visitLimitError(house, (this.state.visits[house.id] ?? 0) + 1);
+          if (over) {
+            currentId = this.failEnclosingChild(house, undefined, new Error(over));
+            continue;
+          }
+        }
+
+        if (node.type === "stack.manager_loop") {
+          const sub = this.workflow.subflows?.get(node.id);
+          // Reached from the parent (edge, retry target, gate default): start the child.
+          // A pending result (e.g. the child could not even start) ends it instead.
+          if (sub && this.state.context[subKey(node.id, "active")] !== true && this.state.context[subKey(node.id, "result")] === undefined) {
+            currentId = sub.entry;
+            continue;
+          }
+          // Child finished normally: its goal gates must be met, as at the exit of a workflow
+          if (sub && this.state.context[subKey(node.id, "result")] === undefined) {
+            const unmet = this.unmetGoalGate(node.id);
+            if (unmet) {
+              const target = retryTarget(this.workflow, unmet);
+              // only a target inside this child continues it; anything else would loop or leave the child.
+              // The child's start is no retry either: it would begin the child afresh, again and again.
+              if (target && target.startsWith(`${node.id}/`) && target !== sub.entry) {
+                this.log({ kind: "info", text: `Goal gate ${unmet} not met, continuing at ${target}` });
+                currentId = target;
+                this.incoming = undefined;
+                continue;
+              }
+              this.setSubflowResult(node.id, { status: "failed", reason: `goal gate "${unmet}" not met` });
+            }
+          }
+        }
+
         if (node.type === "exit") {
           const unmet = this.unmetGoalGate();
           if (unmet) {
             const target = retryTarget(this.workflow, unmet);
-            if (!target) throw new Error(`Goal gate "${unmet}" not met`);
+            // a retry target at the exit (or none) cannot meet the gate
+            if (!target || this.workflow.nodes.get(target)?.type === "exit") throw new Error(`Goal gate "${unmet}" not met`);
             this.log({ kind: "info", text: `Goal gate ${unmet} not met, continuing at ${target}` });
             currentId = target;
             this.incoming = undefined;
@@ -221,9 +277,27 @@ export class WorkflowRunner {
           return this.state;
         }
 
-        this.enterNode(node);
-        const stage = this.beginStage(node);
-        const result = await this.executeWithRetries(node, stage);
+        let stage: StageRecord | undefined;
+        let result: NodeResult;
+        try {
+          this.enterNode(node);
+          stage = this.beginStage(node);
+          result = await this.executeWithRetries(node, stage);
+        } catch (err) {
+          currentId = this.failEnclosingChild(node, stage, err);
+          continue;
+        }
+
+        // The child could not start (e.g. inputs.NAME with an unknown context key): the house node fails
+        if (node.type === "start" && node.scope && result.outcome.status === "failed") {
+          const house = innermostHouse(node)!;
+          stage.next = house;
+          this.finishStage(stage, "failed");
+          this.setSubflowResult(house, { status: "failed", reason: result.outcome.failureReason ?? "sub-workflow could not start" });
+          currentId = house;
+          this.incoming = undefined;
+          continue;
+        }
 
         const updates = result.context ?? {};
         Object.assign(this.state.context, updates);
@@ -249,10 +323,24 @@ export class WorkflowRunner {
           const why = selection.status === "failed"
             ? `"${node.id}" failed${result.outcome.failureReason ? `: ${result.outcome.failureReason}` : ""} (${selection.reason})`
             : `No matching edge from "${node.id}" (${selection.reason})`;
-          throw new Error(why);
+          // Inside a sub-workflow the house node fails and the parent's edges decide
+          const house = innermostHouse(node);
+          if (!house) throw new Error(why);
+          stage.next = house;
+          this.setSubflowResult(house, { status: "failed", reason: why });
+          currentId = house;
+          this.incoming = undefined;
+          continue;
         }
         this.incoming = selection.edge;
         currentId = selection.next;
+
+        // manager.max_cycles and manager.stop_condition of the enclosing sub-workflows
+        const forced = this.checkSubflowLimits(node, selection.next);
+        if (forced) {
+          currentId = forced;
+          this.incoming = undefined;
+        }
       }
     } catch (err) {
       if (err instanceof CancelledError || this.cancelled) {
@@ -330,26 +418,171 @@ export class WorkflowRunner {
   /** Thread of a node without edge overrides (for the history) */
   private threadKeyOf(node: WorkflowNode): string | undefined {
     if (node.type !== "agent") return undefined;
-    const fidelity = str(node.attrs, "fidelity") ?? str(this.workflow.attrs, "default_fidelity") ?? "compact";
+    const graph = graphAttrs(this.workflow, node);
+    const fidelity = str(node.attrs, "fidelity") ?? str(graph, "default_fidelity") ?? "compact";
     if (fidelity !== "full") return undefined;
-    return str(node.attrs, "thread_id") ?? str(this.workflow.attrs, "default_thread") ?? "__run__";
+    return str(node.attrs, "thread_id") ?? str(graph, "default_thread") ?? runThread(node);
   }
 
-  private templateScope(withGoal = true): TemplateScope {
+  /** Template scope; nodes of sub-workflows see the inputs mapped by their house nodes */
+  private templateScope(withGoal = true, node?: WorkflowNode): TemplateScope {
+    let inputs = this.state.inputs;
+    for (const house of node?.scope ?? []) {
+      const mapped = this.state.context[subKey(house, "inputs")];
+      if (mapped && typeof mapped === "object") inputs = { ...inputs, ...(mapped as Record<string, string>) };
+    }
+    const house = node?.scope?.at(-1);
+    const childGoal = house ? this.state.context[subKey(house, "goal")] : undefined;
     return {
-      ...(withGoal ? { goal: this.state.goal } : {}),
-      inputs: this.state.inputs,
+      ...(withGoal ? { goal: typeof childGoal === "string" ? childGoal : this.state.goal } : {}),
+      inputs,
       vars: this.options.vars ?? {},
     };
   }
 
+  // ---------------------------------------------------------------- Sub-workflows
+
+  /** Start node of a child: render the house node's inputs.NAME and mark the child active */
+  private enterSubflow(node: WorkflowNode): NodeResult {
+    const houseId = innermostHouse(node)!;
+    const house = this.workflow.nodes.get(houseId);
+    const sub = this.workflow.subflows?.get(houseId);
+    const ctx = this.state.context;
+    ctx[subKey(houseId, "active")] = true;
+    ctx[subKey(houseId, "cycles")] = 0;
+    ctx[subKey(houseId, "since")] = this.state.history.length - 1;
+    delete ctx[subKey(houseId, "result")];
+    this.resetChild(houseId, node.id);
+    const scope = { ...this.templateScope(true, house), context: ctx };
+    const inputs: Record<string, string> = {};
+    for (const [key, template] of Object.entries(sub?.inputs ?? {})) inputs[key] = render(template, scope);
+    ctx[subKey(houseId, "inputs")] = inputs;
+    if (sub?.goal !== undefined) ctx[subKey(houseId, "goal")] = render(sub.goal, this.templateScope(false, node));
+    else delete ctx[subKey(houseId, "goal")];
+    const shown = Object.entries(inputs).map(([k, v]) => `${k}=${v.length > 60 ? `${v.slice(0, 57)}…` : v}`).join(", ");
+    this.log({ kind: "info", text: `↳ sub-workflow ${sub?.name ?? houseId} (${houseId})${shown ? `: ${shown}` : ""}` });
+    return { outcome: { status: "succeeded" }, summary: sub?.name ?? houseId };
+  }
+
+  /**
+   * Every start of a child begins fresh, as a separate child engine would: visit counters, thread
+   * sessions and nested children of the previous run of this child are reset (the history stays).
+   */
+  private resetChild(houseId: string, startId: string): void {
+    const prefix = `${houseId}/`;
+    for (const id of Object.keys(this.state.visits)) {
+      if (id.startsWith(prefix) && id !== startId) delete this.state.visits[id];
+    }
+    for (const [key, session] of [...this.threads]) {
+      if (!key.startsWith(prefix)) continue;
+      this.threads.delete(key);
+      void session.close().catch(() => {});
+    }
+    for (const key of Object.keys(this.state.threads ?? {})) {
+      if (key.startsWith(prefix)) delete this.state.threads![key];
+    }
+    for (const key of Object.keys(this.state.context)) {
+      if (key.startsWith(`internal.subflow.${prefix}`)) delete this.state.context[key];
+    }
+    this.childSheets.delete(houseId);
+  }
+
+  /** House node after its child: outcome of the child (normal end, failure, stop condition, limit) */
+  private finishSubflow(node: WorkflowNode): NodeResult {
+    const ctx = this.state.context;
+    const forced = ctx[subKey(node.id, "result")] as SubflowResult | undefined;
+    delete ctx[subKey(node.id, "result")];
+    ctx[subKey(node.id, "active")] = false;
+    const name = this.workflow.subflows?.get(node.id)?.name ?? node.id;
+    if (!forced) {
+      // The child reached its exit: like a run, it fails if it got there over a failed stage
+      // (e.g. implement-plan: toolchain -> exit without .board/check.sh)
+      const last = [...this.state.history].reverse().find((st) => st.nodeId.startsWith(`${node.id}/`));
+      if (last?.status === "failed") {
+        const reason = `ended after failed ${last.nodeId}${last.summary ? `: ${last.summary}` : ""}`;
+        return { outcome: { status: "failed", failureReason: reason }, summary: `${name} ✗ ${reason}` };
+      }
+      return { outcome: { status: "succeeded" }, summary: `${name} ✓` };
+    }
+    return {
+      outcome: { status: forced.status, ...(forced.status === "failed" ? { failureReason: forced.reason } : {}) },
+      summary: forced.status === "failed" ? `${name} ✗ ${forced.reason}` : `${name} · ${forced.reason}`,
+    };
+  }
+
+  private setSubflowResult(houseId: string, result: SubflowResult): void {
+    this.state.context[subKey(houseId, "result")] = result;
+    // nested children of this house end with it
+    for (const key of Object.keys(this.state.context)) {
+      if (key.startsWith(`internal.subflow.${houseId}/`) && key.endsWith(".active")) this.state.context[key] = false;
+    }
+  }
+
+  /** Counts stages of the enclosing children; returns the house node to jump to, if a limit or stop condition applies */
+  private checkSubflowLimits(node: WorkflowNode, next: string): string | undefined {
+    for (const houseId of node.scope ?? []) {
+      if (next === houseId || node.type === "start") continue; // the child ends anyway; its start is no work
+      const sub = this.workflow.subflows?.get(houseId);
+      if (!sub) continue;
+      const cycles = Number(this.state.context[subKey(houseId, "cycles")] ?? 0) + 1;
+      this.state.context[subKey(houseId, "cycles")] = cycles;
+      const max = sub.maxCycles ?? DEFAULT_MAX_CYCLES;
+      if (cycles >= max) {
+        this.log({ kind: "error", text: `${houseId}: manager.max_cycles ${max} reached, the sub-workflow is stopped` });
+        this.setSubflowResult(houseId, { status: "failed", reason: `manager.max_cycles ${max} reached` });
+        return houseId;
+      }
+      if (sub.stopCondition) {
+        const outcome = this.state.context.outcome;
+        const preferred = this.state.context.preferred_label;
+        const met = evaluateCondition(sub.stopCondition, {
+          ...(typeof outcome === "string" ? { outcome } : {}),
+          ...(typeof preferred === "string" ? { preferred_label: preferred } : {}),
+          context: this.state.context,
+        });
+        if (met) {
+          this.log({ kind: "info", text: `${houseId}: manager.stop_condition met, the sub-workflow is stopped` });
+          this.setSubflowResult(houseId, { status: "succeeded", reason: "stop condition met" });
+          return houseId;
+        }
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Errors of a node inside a sub-workflow (e.g. a visit limit) fail the enclosing child, not the run:
+   * returns that child's house node. A house node is a node of the child around it (or of the top level),
+   * so its own errors, e.g. its max_visits, belong to that child. Errors at the top level end the run.
+   */
+  private failEnclosingChild(node: WorkflowNode, stage: StageRecord | undefined, err: unknown): string {
+    const house = innermostHouse(node);
+    if (err instanceof CancelledError || this.cancelled || !house) throw err;
+    const message = (err as Error).message;
+    if (stage) {
+      stage.error = message;
+      stage.next = house;
+      this.finishStage(stage, "failed");
+    }
+    this.log({ kind: "error", text: `${node.id}: ${message}` });
+    this.setSubflowResult(house, { status: "failed", reason: message });
+    this.incoming = undefined;
+    return house;
+  }
+
+  /** Error text if entering `node` for the `visits`-th time exceeds its visit limit */
+  private visitLimitError(node: WorkflowNode, visits: number): string | undefined {
+    // The start of a child counts the child's runs; their limit is max_visits on the house node
+    const limit = node.type === "start" && node.scope ? 0 : (int(node.attrs, "max_visits") ?? int(graphAttrs(this.workflow, node), "max_node_visits") ?? 0);
+    if (limit <= 0 || visits <= limit) return undefined;
+    const source = int(node.attrs, "max_visits") !== undefined ? "node" : "graph";
+    return `Node "${node.id}" visited ${visits - 1}× (${source} limit ${limit}); the run is stuck in a loop`;
+  }
+
   private enterNode(node: WorkflowNode): void {
     const visits = (this.state.visits[node.id] ?? 0) + 1;
-    const limit = int(node.attrs, "max_visits") ?? int(this.workflow.attrs, "max_node_visits") ?? 0;
-    if (limit > 0 && visits > limit) {
-      const source = int(node.attrs, "max_visits") !== undefined ? "node" : "graph";
-      throw new Error(`Node "${node.id}" visited ${visits - 1}× (${source} limit ${limit}); the run is stuck in a loop`);
-    }
+    const over = this.visitLimitError(node, visits);
+    if (over) throw new Error(over);
     this.state.visits[node.id] = visits;
     this.state.currentNode = node.id;
     this.state.currentType = node.type;
@@ -461,10 +694,13 @@ export class WorkflowRunner {
     this.changed();
   }
 
-  private unmetGoalGate(): string | undefined {
+  /** Unmet goal gate of the top level or of one sub-workflow (house node ID) */
+  private unmetGoalGate(houseId?: string): string | undefined {
     for (const node of this.workflow.nodes.values()) {
-      if (!bool(node.attrs, "goal_gate")) continue;
-      const last = [...this.state.history].reverse().find((s) => s.nodeId === node.id);
+      if (!bool(node.attrs, "goal_gate") || innermostHouse(node) !== houseId) continue;
+      // in a child only its current run counts, not earlier runs of the same child
+      const since = houseId ? Number(this.state.context[subKey(houseId, "since")] ?? 0) : 0;
+      const last = this.state.history.slice(since).reverse().find((s) => s.nodeId === node.id);
       if (!last || (last.status !== "succeeded" && last.status !== "partially_succeeded")) return node.id;
     }
     return undefined;
@@ -473,7 +709,7 @@ export class WorkflowRunner {
   private maxAttempts(node: WorkflowNode): number {
     const preset = str(node.attrs, "retry_policy");
     if (preset && RETRY_PRESETS[preset] !== undefined) return RETRY_PRESETS[preset]!;
-    const retries = int(node.attrs, "max_retries") ?? int(this.workflow.attrs, "default_max_retries") ?? 0;
+    const retries = int(node.attrs, "max_retries") ?? int(graphAttrs(this.workflow, node), "default_max_retries") ?? 0;
     return Math.max(0, retries) + 1;
   }
 
@@ -500,7 +736,10 @@ export class WorkflowRunner {
   private async executeNode(node: WorkflowNode, stage: StageRecord): Promise<NodeResult> {
     switch (node.type) {
       case "start":
+        if (node.scope) return this.enterSubflow(node);
         return { outcome: { status: "succeeded" } };
+      case "stack.manager_loop":
+        return this.finishSubflow(node);
       case "conditional": {
         // Fabro interpretation: conditions on the diamond see the outcome of the previous stage.
         const prev = this.state.context.outcome;
@@ -528,7 +767,7 @@ export class WorkflowRunner {
 
   private async executeCommand(node: WorkflowNode): Promise<NodeResult> {
     const language = str(node.attrs, "language") === "python" ? "python" : "shell";
-    const script = render(str(node.attrs, "script") ?? "", this.templateScope(), language === "python" ? pythonQuote : shellQuote);
+    const script = render(str(node.attrs, "script") ?? "", this.templateScope(true, node), language === "python" ? pythonQuote : shellQuote);
     this.log({ kind: "command", text: `$ ${script}` });
     this.commandAbort = new AbortController();
     const timeoutMs = parseDuration(str(node.attrs, "timeout"));
@@ -698,7 +937,11 @@ export class WorkflowRunner {
   // ---------------------------------------------------------------- LLM (agent / prompt)
 
   private resolveModel(node: WorkflowNode): { model?: string; provider?: string; thinking?: string } {
-    const style = resolveStyle(this.stylesheet, { id: node.id, shape: node.shape, classes: node.classes });
+    // Child nodes use only their own graph's stylesheet (static ones were applied at load time), never the parent's
+    const childSheet = this.childSheet(node);
+    const style = node.scope
+      ? (childSheet ? resolveStyle(childSheet, { id: node.localId ?? node.id, shape: node.shape, classes: node.classes }) : {})
+      : resolveStyle(this.stylesheet, { id: node.id, shape: node.shape, classes: node.classes });
     const model = str(node.attrs, "model") ?? style.model;
     const provider = str(node.attrs, "provider") ?? style.provider;
     const effort = str(node.attrs, "reasoning_effort") ?? style.reasoning_effort;
@@ -709,15 +952,34 @@ export class WorkflowRunner {
     };
   }
 
+  /** Stylesheet with placeholders of the node's own sub-workflow, rendered with the child's inputs */
+  private childSheet(node: WorkflowNode): ReturnType<typeof parseStylesheet> | undefined {
+    const houseId = innermostHouse(node);
+    const source = houseId ? this.workflow.subflows?.get(houseId)?.stylesheet : undefined;
+    if (!houseId || !source) return undefined;
+    let sheet = this.childSheets.get(houseId);
+    if (!sheet) {
+      try {
+        sheet = parseStylesheet(render(source, this.templateScope(false, node)));
+      } catch (err) {
+        this.log({ kind: "error", text: `${houseId}: stylesheet of the sub-workflow ignored: ${(err as Error).message}` });
+        sheet = [];
+      }
+      this.childSheets.set(houseId, sheet);
+    }
+    return sheet;
+  }
+
   private async executeLlm(node: WorkflowNode, stage: StageRecord): Promise<NodeResult> {
     const kind = node.type === "prompt" ? "prompt" : "agent";
-    const fidelity = this.incoming?.fidelity ?? str(node.attrs, "fidelity") ?? str(this.workflow.attrs, "default_fidelity") ?? "compact";
-    const threadId = this.incoming?.threadId ?? str(node.attrs, "thread_id") ?? str(this.workflow.attrs, "default_thread");
+    const graph = graphAttrs(this.workflow, node);
+    const fidelity = this.incoming?.fidelity ?? str(node.attrs, "fidelity") ?? str(graph, "default_fidelity") ?? "compact";
+    const threadId = this.incoming?.threadId ?? str(node.attrs, "thread_id") ?? str(graph, "default_thread");
     // fidelity=full continues the session; without thread_id that is the shared run thread.
     // Prompt nodes always run in a separate session without tools.
-    const threadKey = kind === "agent" && fidelity === "full" ? (threadId ?? "__run__") : undefined;
+    const threadKey = kind === "agent" && fidelity === "full" ? (threadId ?? runThread(node)) : undefined;
     const modelInfo = this.resolveModel(node);
-    const resources = resolvePiResources(node.attrs, this.workflow.attrs);
+    const resources = resolvePiResources(node.attrs, graph);
     const resourceArgs = piResourceArgs(resources);
     this.state.context["internal.fidelity"] = fidelity;
     if (threadKey) this.state.context["internal.thread_id"] = threadKey;
@@ -755,13 +1017,16 @@ export class WorkflowRunner {
       };
     }
 
-    let promptText = render(str(node.attrs, "prompt") ?? "", this.templateScope());
+    let promptText = render(str(node.attrs, "prompt") ?? "", this.templateScope(true, node));
     const usesVersions = [...this.workflow.nodes.values()].some((n) => bool(n.attrs, "version"));
     const status = budgetStatus(this.state, this.elapsedMs(), usesVersions);
     const head: string[] = [];
     if (!continued) {
       // new session; after a lost thread session, as in Fabro, with a detailed summary
-      head.push(buildPreamble(this.state, resumeFile ? "summary:high" : fidelity));
+      const house = innermostHouse(node);
+      const subGoal = house ? this.state.context[subKey(house, "goal")] : undefined;
+      const sub = house && typeof subGoal === "string" ? { name: this.workflow.subflows?.get(house)?.name ?? house, goal: subGoal } : undefined;
+      head.push(buildPreamble(this.state, resumeFile ? "summary:high" : fidelity, sub));
     } else {
       // everything since this thread's last stage (also across a restart)
       const delta = buildDelta(this.state, (saved?.lastIndex ?? stageIndex) + 1, stageIndex);
@@ -853,9 +1118,14 @@ export class WorkflowRunner {
 
   // ---------------------------------------------------------------- Helpers
 
-  /** Environment for commands and pi: run, branch and base branch (e.g. for git diff "$PI_BOARD_BASE_BRANCH"...HEAD) */
+  /** Environment for commands and pi: run, title, branch and base branch (e.g. for git diff "$PI_BOARD_BASE_BRANCH"...HEAD) */
   private runEnv(): Record<string, string> {
-    return { PI_BOARD_RUN_ID: this.state.id, PI_BOARD_BRANCH: this.state.branch, PI_BOARD_BASE_BRANCH: this.state.baseBranch };
+    return {
+      PI_BOARD_RUN_ID: this.state.id,
+      PI_BOARD_TITLE: this.state.title,
+      PI_BOARD_BRANCH: this.state.branch,
+      PI_BOARD_BASE_BRANCH: this.state.baseBranch,
+    };
   }
 
   private async checkpoint(node: WorkflowNode): Promise<void> {

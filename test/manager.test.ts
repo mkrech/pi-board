@@ -347,6 +347,33 @@ describe("RunManager with git", () => {
     assert.equal(git(repo, "tag", "-l", `run/${second.id}/*`).trim(), "");
   });
 
+  it("blocks the local merge of a run delivered as a pull/merge request", async () => {
+    const repo = makeRepo();
+    const manager = new RunManager({ repo, executors: fakeExecutors });
+    const mini = manager.listWorkflows().find((w) => w.name === "Mini")!;
+    const state = await manager.createRun(mini.path, "PR", { task: "PR" });
+    await waitFor(() => state.status === "succeeded" || state.status === "failed");
+    assert.equal(state.status, "succeeded", state.error);
+    assert.equal(manager.mergeBlocker(state.id), undefined);
+    state.context.pr_url = "https://github.com/o/r/pull/7";
+    assert.match(manager.mergeBlocker(state.id) ?? "", /delivered as a pull\/merge request \(https:\/\/github\.com\/o\/r\/pull\/7\)/);
+    await assert.rejects(manager.merge(state.id), /pull\/merge request/);
+    assert.ok(!existsSync(join(repo, "feature.txt")), "nothing merged");
+  });
+
+  it("asks only for inputs that sub-workflows do not get mapped, including the child's goal", () => {
+    const repo = makeRepo();
+    const dir = join(repo, ".board", "workflows");
+    writeFileSync(join(dir, "child.dot"), `digraph Child { graph [goal="{{ inputs.plan }} with {{ inputs.extra }}"]
+      start [shape=Mdiamond] exit [shape=Msquare] w [prompt="{{ inputs.plan }}"] start -> w -> exit }`);
+    writeFileSync(join(dir, "wrap.fabro"), `digraph Wrap { start [shape=Mdiamond] exit [shape=Msquare]
+      h [shape=house, stack.child_workflow="child.dot", inputs.plan="{{ inputs.task }}.md"] start -> h -> exit }`);
+    const manager = new RunManager({ repo, executors: fakeExecutors });
+    const wrap = manager.listWorkflows().find((w) => w.name === "Wrap")!;
+    assert.deepEqual(wrap.load.diagnostics, []);
+    assert.deepEqual(wrap.inputs.sort(), ["extra", "task"]);
+  });
+
   it("rejects repos without a commit", async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "pi-board-empty-")));
     roots.push(root);

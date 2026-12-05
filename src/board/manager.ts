@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, append
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WorkflowRunner } from "../engine/runner.ts";
-import { createRunState } from "../engine/state.ts";
+import { createRunState, prUrlOf } from "../engine/state.ts";
 import type { Executors, LogEntry, QuestionAnswer, RunState } from "../engine/types.ts";
 import * as gitOps from "../exec/git.ts";
 import { type LockInfo, acquireLock } from "./lock.ts";
@@ -225,8 +225,21 @@ export class RunManager {
         const inputs = new Set<string>();
         if (load.workflow) {
           const texts = [str(load.workflow.attrs, "goal") ?? "", str(load.workflow.attrs, "model_stylesheet") ?? ""];
-          for (const node of load.workflow.nodes.values()) texts.push(str(node.attrs, "prompt") ?? "", str(node.attrs, "script") ?? "");
           for (const t of texts) for (const p of placeholders(t)) if (p.startsWith("inputs.")) inputs.add(p.slice(7));
+          // Nodes of sub-workflows need only the inputs their house nodes do not map
+          const subflows = load.workflow.subflows;
+          for (const node of load.workflow.nodes.values()) {
+            const mapped = new Set((node.scope ?? []).flatMap((h) => Object.keys(subflows?.get(h)?.inputs ?? {})));
+            const own = [str(node.attrs, "prompt") ?? "", str(node.attrs, "script") ?? ""];
+            if (node.type === "stack.manager_loop") {
+              const sub = subflows?.get(node.id);
+              own.push(...Object.values(sub?.inputs ?? {}));
+              // the child's goal sees the inputs this house node maps, too
+              const ownMapped = new Set([...mapped, ...Object.keys(sub?.inputs ?? {})]);
+              for (const p of placeholders(sub?.goal ?? "")) if (p.startsWith("inputs.") && !ownMapped.has(p.slice(7))) inputs.add(p.slice(7));
+            }
+            for (const t of own) for (const p of placeholders(t)) if (p.startsWith("inputs.") && !mapped.has(p.slice(7))) inputs.add(p.slice(7));
+          }
         }
         result.push({ path, name: load.workflow?.name ?? file, bundled, load, inputs: [...inputs] });
       }
@@ -429,6 +442,8 @@ export class RunManager {
   mergeBlocker(id: string): string | undefined {
     const s = this.runs.get(id)?.state;
     if (!s) return "Run not found";
+    const pr = prUrlOf(s);
+    if (pr) return `This run was delivered as a pull/merge request (${pr}); merge it there, then remove the run with d`;
     if (s.status === "succeeded") return undefined;
     if (s.status === "running" || s.status === "waiting") return "The run is still active";
     if ((s.versions?.length ?? 0) > 0) return undefined;
@@ -444,7 +459,7 @@ export class RunManager {
     const target = this.mergeTarget(id)!;
     if (!this.options.noGit) {
       // without versions the whole branch is merged, so commit pending changes first
-      if (!s.versions?.length && existsSync(s.worktree)) await gitOps.commitAll(s.worktree, `pi-board(${s.id}): Abschluss`);
+      if (!s.versions?.length && existsSync(s.worktree)) await gitOps.commitAll(s.worktree, `pi-board(${s.id}): final changes`);
       const what = s.versions?.length ? `, ${target.label}` : "";
       await gitOps.mergeRun(this.repo, target.ref, s.baseBranch, `pi-board: ${s.title} (${s.workflowName}, run ${s.id}${what})`);
       await gitOps.removeWorktree(this.repo, s.worktree, s.branch, true);

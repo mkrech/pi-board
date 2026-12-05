@@ -131,6 +131,7 @@ digraph Quick {
 | `parallelogram` / `script=` | shell in the worktree, exit code 0 = `succeeded` |
 | `hexagon` (human) | Pending card; options from edge labels (`[A] Approve`), `freeform=true` for free text |
 | `diamond` (conditional) | evaluates `condition=` |
+| `house` + `stack.child_workflow="file.fabro"` | sub-workflow: runs another workflow inside this run; see [Sub-workflows](#sub-workflows) |
 | `thread_id` + `fidelity="full"` | one pi session across several nodes; follow-up nodes get "New since your last stage" (e.g. the check output) |
 | `model_stylesheet`, `model`, `provider`, `reasoning_effort` | `--model`, `--provider`, `--thinking`; see [Models](#models) |
 | `output_schema="routing"` | routing JSON at the end of the response, with correction rounds |
@@ -139,7 +140,7 @@ digraph Quick {
 | `prompt="@file.md"`, `script="@file.sh"` | file relative to the workflow file, read in at load time; in scripts, placeholders are shell-quoted |
 | `phase="plan"`, `"work"`, `"verify"` (pi-board) | column while the node runs: `plan` and `work` in Working, `verify` in Verify; from the first `verify` the card stays in Verify, except for `plan`. Without it: command nodes are `verify`, all others `work` |
 
-Command nodes and pi see the environment variables `PI_BOARD=1`, `PI_BOARD_RUN_ID`, `PI_BOARD_BRANCH` and `PI_BOARD_BASE_BRANCH`. Because pi-board commits a checkpoint after every stage, a plain `git diff` is usually empty; the changes of a run are shown by `git diff "$PI_BOARD_BASE_BRANCH"...HEAD`.
+Command nodes and pi see the environment variables `PI_BOARD=1`, `PI_BOARD_RUN_ID`, `PI_BOARD_TITLE`, `PI_BOARD_BRANCH` and `PI_BOARD_BASE_BRANCH`. Because pi-board commits a checkpoint after every stage, a plain `git diff` is usually empty; the changes of a run are shown by `git diff "$PI_BOARD_BASE_BRANCH"...HEAD`.
 
 Bundled in `examples/workflows/`:
 
@@ -153,6 +154,7 @@ Bundled in `examples/workflows/`:
 | `implement-plan` | toolchain → preflight compile → preflight lint ⇄ fix → implement (TDD) → simplify ×2 → verify ⇄ fixup; port of [Fabro's implement-plan](https://github.com/fabro-sh/fabro/tree/main/.fabro/workflows/implement-plan), deviations in the file header | task, `plan` |
 | `versions` | next → checks ⇄ fix (green = version vN) → audit → next version until the goal is reached, budget is used up or stop (`f`); see [below](#versions-and-time-budget) | task |
 | `goal` | work ⇄ Completion Audit (Done/Continue) → verify ⇄ fixup; from [Fabro](https://github.com/fabro-sh/fabro/tree/main/.fabro/workflows/goal), the audit runs in its own session (`#audit` in the stylesheet) | task |
+| `forge-pr` | `create-plan-from-task` → accept plan → `implement-plan` (both as sub-workflows) → push and open PR/MR → wait for CI ⇄ fix CI; see [Pull requests](#pull-and-merge-requests) | task |
 
 What the planning and implementation workflows do in detail:
 
@@ -160,7 +162,44 @@ What the planning and implementation workflows do in detail:
 - **`create-plan-from-task`** shares prompt and check script with `create-plan`. Without a spec, nobody asks questions: the assumptions are in the plan under "Open points", read them at merge time.
 - **`implement-plan`** stops right at `toolchain` without `.board/check.sh`. `.board/build.sh` and `.board/lint.sh` are optional; without them the preflight checks are skipped. `verify` first merges in the base branch, as in Fabro (on conflicts it aborts, `fixup` resolves them), then build, lint and check. The two simplify rounds use the same prompt (Fabro's original); in Fabro they run with two different models, here adjustable via the stylesheet.
 
-You can validate a workflow with `node bin/pi-board.ts check <file>`; errors are also shown in the "New Run" dialog, which then refuses to start. What differs from Fabro or is still missing (parallel nodes, sub-workflows) is in [docs/decisions.md](docs/decisions.md).
+You can validate a workflow with `node bin/pi-board.ts check <file>`; errors are also shown in the "New Run" dialog, which then refuses to start. What differs from Fabro or is still missing (e.g. parallel nodes) is in [docs/decisions.md](docs/decisions.md).
+
+### Sub-workflows
+
+A node with `shape=house` runs another workflow as a step, as in Fabro. This lets you wrap an existing workflow such as `implement-plan` without copying it:
+
+```dot
+implement [shape=house, stack.child_workflow="implement-plan.fabro", inputs.plan="{{ context.plan_path }}"]
+```
+
+| Attribute | Effect |
+|---|---|
+| `stack.child_workflow` | child workflow file, relative to this file (also `@file`); alternatively `stack.child_dot_source` with the DOT source inline |
+| `inputs.NAME` | input of the child; may use `{{ inputs.X }}`, `{{ vars.X }}` and `{{ context.KEY }}`. Without it the child sees the inputs of the run |
+| `manager.stop_condition` | condition checked after every stage of the child; when true the child ends early and the house node succeeds |
+| `manager.max_cycles` | at most this many stages per run of the child (its start is not counted; default 1000), then the house node fails |
+
+The child runs in the same run, worktree and branch; its stages appear as `implement/verify` on the card and in the detail view. It keeps its own graph settings (goal, `default_fidelity`, threads, `max_node_visits`, `default_max_retries`, `retry_target`, `on_failure`, stylesheet, also with placeholders, `pi.*`) and never falls back to the parent graph's; its pi sessions are never shared with the parent. Every start of the child begins fresh: visit counters, thread sessions and goal gates of an earlier run of the same child do not count (the history stays); `max_visits` on the house node limits how often the child runs (checked before each new start). Gates, retries, steer and resume work inside the child as usual. Outcome of the house node:
+
+- **succeeded** when the child reaches its exit (after its goal gates are met) or the stop condition applies
+- **failed** when a stage of the child fails without a matching edge, hits a visit limit, reaches the exit over a failed stage (e.g. `implement-plan` without `.board/check.sh`), a goal gate stays unmet (a `retry_target` at the child's start or exit means no retry) or `manager.max_cycles` is exceeded
+
+Then the parent's edges decide, e.g. `implement -> publish [condition="outcome=succeeded"]`. An edge back to the house node starts the child again. Context changes of the child stay visible to the parent. Children can be nested up to 3 levels; cycles are rejected by `pi-board check`.
+
+### Pull and merge requests
+
+`forge-pr` delivers a run as a pull request (GitHub) or merge request (GitLab) instead of a local merge:
+
+1. `plan`: `create-plan-from-task` writes `plan.md` and missing checks; `find_plan` puts its path into the context
+2. gate "Accept plan?": `[A] Accept`, or `[R] Revise` with a note
+3. `implement`: `implement-plan` with the plan from step 1
+4. gate "Push and open PR/MR?": `[P] Push`, or `[K] Keep local` (then merge with `m` as usual)
+5. `pr`: pushes `run/<id>` to `origin` and opens the request against the base branch (title = run title, body = the plan); an open request of the branch is reused
+6. `ci`: waits for the checks (GitHub) or the pipeline (GitLab), at most 60 minutes; red → `fix_ci` reads the logs, fixes, and it goes back to `pr`
+
+Prerequisites: `origin` points to GitHub or GitLab (detected from the URL; for self-hosted instances set `PI_BOARD_FORGE=github` or `gitlab` in the environment of pi-board), and `gh` or `glab` is installed and logged in (`gh auth login`, `glab auth login`). pi-board itself handles no tokens and pushes only after the gate. A missing or logged-out CLI and API errors fail the step with a `FAIL:` line; only a branch without any CI (nothing shows up within about a minute) counts as green, as do GitLab pipelines that are skipped or wait for a manual job.
+
+Further environment variables of pi-board for the scripts: `PR_TITLE` (title of the request instead of the run title), `PI_BOARD_CI_POLL` (seconds between CI polls, default 15), `PI_BOARD_CI_APPEAR` (polls of 5 s to wait for CI to show up, default 12). When the run is finished, the card shows `✓ PR <url>`; `m` is blocked, merge the request on GitHub/GitLab and remove the run with `d`. The scripts are in `examples/workflows/scripts/forge/` and can be used in your own workflows: a command node with `output_schema="routing"` that sets `pr_url` in the context is all the card needs. GitLab support is tested against a fake `glab` only.
 
 ### Checks
 
@@ -262,7 +301,7 @@ node scripts/e2e.ts         # quick workflow with real pi in a throwaway repo
 | Path | Content |
 |---|---|
 | `src/dot/parse.ts` | DOT parser for Fabro's subset |
-| `src/workflow/` | loading (incl. `@file`), model, validation, conditions, edge selection, stylesheet, templates, human gates, routing JSON, pi resources |
+| `src/workflow/` | loading (incl. `@file` and sub-workflows), model, validation, conditions, edge selection, stylesheet, templates, human gates, routing JSON, pi resources |
 | `src/engine/runner.ts` | execution of a run |
 | `src/exec/` | pi RPC client, shell, git (worktrees, merge with conflict and collision checks) |
 | `src/board/` | RunManager (worktrees, state, logs), column mapping, lock, templates for `check.sh` |
@@ -272,4 +311,4 @@ node scripts/e2e.ts         # quick workflow with real pi in a throwaway repo
 
 ## Security
 
-pi runs with your normal permissions in the worktree; command nodes execute shell commands from the workflow. Both can read and write outside the worktree, e.g. in the home directory. Only start workflows you trust. Isolation (own VM, microVM per run) is described in [docs/ideas.md](docs/ideas.md).
+pi runs with your normal permissions in the worktree; command nodes execute shell commands from the workflow. Both can read and write outside the worktree, e.g. in the home directory. Only start workflows you trust; a sub-workflow runs with the same rights as its parent. `forge-pr` pushes to `origin` and opens requests with your `gh`/`glab` login, but only after the "Push" gate. Isolation (own VM, microVM per run) is described in [docs/ideas.md](docs/ideas.md).

@@ -1,11 +1,12 @@
 // Load a workflow file: parse, resolve @file references, validate.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { DotParseError, parseDot } from "../dot/parse.ts";
 import { type Workflow, buildWorkflow } from "./model.ts";
-import { type Diagnostic, validateWorkflow } from "./validate.ts";
+import { expandSubflows } from "./subflow.ts";
+import { type Diagnostic, hasErrors, validateWorkflow } from "./validate.ts";
 
 export interface LoadResult {
   workflow?: Workflow;
@@ -21,7 +22,11 @@ function resolveRef(ref: string, baseDir: string): string {
   return resolve(baseDir, path);
 }
 
-export function loadWorkflowSource(source: string, sourcePath?: string): LoadResult {
+/**
+ * Parse, resolve @file references, validate and expand sub-workflows.
+ * `chain` holds the workflow files that include this one (sub-workflows).
+ */
+export function loadWorkflowSource(source: string, sourcePath?: string, chain: string[] = [], baseDirOverride?: string): LoadResult {
   let graph;
   try {
     graph = parseDot(source);
@@ -35,7 +40,7 @@ export function loadWorkflowSource(source: string, sourcePath?: string): LoadRes
   if (sourcePath) workflow.sourcePath = sourcePath;
   const diagnostics: Diagnostic[] = [];
 
-  const baseDir = sourcePath ? dirname(sourcePath) : process.cwd();
+  const baseDir = baseDirOverride ?? (sourcePath ? dirname(sourcePath) : process.cwd());
   for (const node of workflow.nodes.values()) {
     for (const key of FILE_REF_ATTRS) {
       const value = node.attrs[key];
@@ -51,10 +56,23 @@ export function loadWorkflowSource(source: string, sourcePath?: string): LoadRes
   }
 
   diagnostics.push(...validateWorkflow(workflow));
+  if (!hasErrors(diagnostics)) {
+    const nextChain = sourcePath ? [...chain, sourcePath] : chain;
+    diagnostics.push(
+      ...expandSubflows(
+        workflow,
+        (ref) => (ref.startsWith("~/") ? resolve(homedir(), ref.slice(2)) : resolve(baseDir, ref)),
+        nextChain,
+        (path, c) => (existsSync(path) && statSync(path).isFile() ? loadWorkflowFile(path, c) : { diagnostics: [] }),
+        (src, dir, c) => loadWorkflowSource(src, undefined, c, dir),
+        baseDir,
+      ),
+    );
+  }
   return { workflow, diagnostics };
 }
 
-export function loadWorkflowFile(path: string): LoadResult {
+export function loadWorkflowFile(path: string, chain: string[] = []): LoadResult {
   const absolute = resolve(path);
-  return loadWorkflowSource(readFileSync(absolute, "utf8"), absolute);
+  return loadWorkflowSource(readFileSync(absolute, "utf8"), absolute, chain);
 }

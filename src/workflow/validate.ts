@@ -1,9 +1,10 @@
 // Validation following Fabro's rules plus pi-board v1 limits.
 
-import { type Workflow, SUPPORTED_TYPES, bool, isLlmNode, outgoing, parseDuration, str } from "./model.ts";
+import { type Workflow, SUPPORTED_TYPES, bool, int, isLlmNode, outgoing, parseDuration, str } from "./model.ts";
 import { PHASES } from "../engine/types.ts";
 import { PI_RESOURCE_ATTRS } from "./pi-resources.ts";
 import { parseStylesheet } from "./stylesheet.ts";
+import { parseCondition } from "./condition.ts";
 
 export interface Diagnostic {
   level: "error" | "warning";
@@ -125,6 +126,33 @@ export function validateWorkflow(workflow: Workflow): Diagnostic[] {
     if (mcp !== undefined && bool(node.attrs, "pi.mcp") === undefined) error(`"${node.id}": pi.mcp must be true or false`, node.line);
     if (!isLlmNode(node) && PI_RESOURCE_ATTRS.some((k) => node.attrs[k] !== undefined)) {
       warn(`"${node.id}": pi.extensions/pi.skills/pi.mcp only apply to agent and prompt nodes`, node.line);
+    }
+    if (node.type === "stack.manager_loop") {
+      const file = str(node.attrs, "stack.child_workflow");
+      const inline = str(node.attrs, "stack.child_dot_source");
+      if (file === undefined && inline === undefined) {
+        error(`Sub-workflow "${node.id}" needs stack.child_workflow (file) or stack.child_dot_source`, node.line);
+      }
+      if (file !== undefined && file.replace(/^@/, "").trim() === "") error(`"${node.id}": stack.child_workflow is empty`, node.line);
+      if (inline !== undefined && inline.trim() === "") error(`"${node.id}": stack.child_dot_source is empty`, node.line);
+      if (file !== undefined && inline !== undefined) error(`"${node.id}": stack.child_workflow and stack.child_dot_source are mutually exclusive`, node.line);
+      const cycles = str(node.attrs, "manager.max_cycles");
+      if (cycles !== undefined && !((int(node.attrs, "manager.max_cycles") ?? 0) > 0)) {
+        error(`"${node.id}": manager.max_cycles must be a positive whole number`, node.line);
+      }
+      const stop = str(node.attrs, "manager.stop_condition");
+      if (stop !== undefined && stop.trim() !== "") {
+        try {
+          parseCondition(stop);
+        } catch (err) {
+          error(`"${node.id}": manager.stop_condition: ${(err as Error).message}`, node.line);
+        }
+      }
+      if (str(node.attrs, "manager.poll_interval") !== undefined) {
+        warn(`"${node.id}": manager.poll_interval is ignored (pi-board runs the child inline, there is nothing to poll)`, node.line);
+      }
+    } else if (Object.keys(node.attrs).some((k) => k.startsWith("inputs.") || k.startsWith("stack.") || k.startsWith("manager."))) {
+      warn(`"${node.id}": inputs.*, stack.* and manager.* only apply to sub-workflow nodes (shape=house)`, node.line);
     }
     if (bool(node.attrs, "goal_gate") && !str(node.attrs, "retry_target") && !str(workflow.attrs, "retry_target")) {
       error(`Goal gate "${node.id}" needs a retry_target (on the node or the graph)`, node.line);

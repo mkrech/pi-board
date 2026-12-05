@@ -345,7 +345,7 @@ describe("WorkflowRunner", () => {
     assert.match(simplify, /Use the `subagent` tool/);
     assert.match(simplify, /git diff "\$PI_BOARD_BASE_BRANCH"\.\.\.HEAD/, "diff against the base, not against the last checkpoint");
     assert.doesNotMatch(simplify, /Use the \$\{AGENT_TOOL_NAME\} tool/, "Fabro's placeholder is replaced");
-    const env = { PI_BOARD_RUN_ID: "f1", PI_BOARD_BRANCH: "run/f1", PI_BOARD_BASE_BRANCH: "main" };
+    const env = { PI_BOARD_RUN_ID: "f1", PI_BOARD_TITLE: "Calculator", PI_BOARD_BRANCH: "run/f1", PI_BOARD_BASE_BRANCH: "main" };
     assert.deepEqual(rec.envs[0], env, "commands know run and base branch");
     assert.deepEqual(opt("simplify_opus").env, env, "pi sessions get the same environment");
     for (const id of ["toolchain", "preflight_compile", "preflight_lint", "fix_lints", "implement", "simplify_opus", "simplify_sol"]) {

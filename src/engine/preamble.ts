@@ -16,10 +16,12 @@ function formatValue(value: unknown): string {
   return clip(s.replace(/\s+/g, " "), 300);
 }
 
-export function buildPreamble(state: RunState, fidelity: string): string {
+/** sub: name and goal of the sub-workflow the stage belongs to */
+export function buildPreamble(state: RunState, fidelity: string, sub?: { name: string; goal: string }): string {
   const lines: string[] = [];
   lines.push(`## Context from the run so far (pi-board, workflow ${state.workflowName}, run ${state.id})`);
   lines.push(`Goal: ${state.goal}`);
+  if (sub) lines.push(`Sub-workflow ${sub.name}, its goal: ${sub.goal}`);
   if (fidelity === "truncate") return lines.join("\n");
   lines.push(`Working directory: separate git worktree on branch ${state.branch} (base: ${state.baseBranch})`);
 

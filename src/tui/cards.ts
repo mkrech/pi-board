@@ -2,6 +2,7 @@
 
 import type { Column } from "../board/columns.ts";
 import { remainingOf } from "../engine/runner.ts";
+import { prUrlOf } from "../engine/state.ts";
 import type { RunState } from "../engine/types.ts";
 import { c, formatDuration, formatRunCost, formatTokens } from "./draw.ts";
 
@@ -67,6 +68,8 @@ export function statusLine(state: RunState, now: number): string {
       return c.blue(spinner(now)) + " " + c.gray(parts.join(" · "));
     }
     case "succeeded": {
+      const pr = prUrlOf(state);
+      if (pr) return c.green("✓ PR ") + c.gray(pr.replace(/^https?:\/\//, ""));
       const cmd = lastCommandStage(state);
       const checks = cmd ? (cmd.status === "succeeded" ? c.green(`✓ ${cmd.nodeId}`) : c.red(`✗ ${cmd.nodeId}`)) + " · " : "";
       return `${checks}${c.green("✓ ready to merge")}`;
@@ -105,6 +108,7 @@ export function cardHints(state: RunState, column: Column, compact: boolean): st
       return [k("w", "atch"), k("s", "teer")].join(" ");
     case "merge": {
       const versions = (state.versions?.length ?? 0) > 0;
+      if (prUrlOf(state)) return k("d", "iscard");
       if (state.status === "succeeded") return [k("m", "erge"), k("d", "iscard")].join(" ");
       if (state.status === "interrupted" || state.status === "cancelled") {
         return [k("r", "esume"), ...(versions ? [k("m", "erge")] : []), k("d", "iscard")].join(" ");

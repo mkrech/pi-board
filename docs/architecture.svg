@@ -181,8 +181,8 @@
 
   <rect x="945" y="730" width="195" height="75" class="box" fill="#fff" stroke="#aaa" stroke-dasharray="5 4"/>
   <text x="957" y="750" class="s" font-weight="bold">git remote (origin)</text>
-  <text x="957" y="768" class="s">not used by pi-board</text>
-  <text x="957" y="786" class="s">push by hand</text>
+  <text x="957" y="768" class="s">only forge scripts (forge-pr)</text>
+  <text x="957" y="786" class="s">push after the Push gate</text>
   <path d="M1042,550 L1042,728" class="dl"/>
 
   <path d="M850,240 L943,240" class="ln"/>

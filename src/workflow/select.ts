@@ -8,7 +8,7 @@
 
 import { evaluateCondition } from "./condition.ts";
 import { edgeMatchesLabel } from "./human.ts";
-import { type OnFailure, type Workflow, type WorkflowEdge, outgoing, str } from "./model.ts";
+import { type OnFailure, type Workflow, type WorkflowEdge, graphAttrs, outgoing, str } from "./model.ts";
 import type { Outcome } from "./routing.ts";
 
 export interface StageOutcome {
@@ -33,7 +33,7 @@ function pickBest(edges: WorkflowEdge[]): WorkflowEdge | undefined {
 
 export function effectiveOnFailure(workflow: Workflow, nodeId: string): OnFailure {
   const node = workflow.nodes.get(nodeId);
-  const value = (node ? str(node.attrs, "on_failure") : undefined) ?? str(workflow.attrs, "on_failure") ?? "route";
+  const value = (node ? str(node.attrs, "on_failure") : undefined) ?? str(graphAttrs(workflow, node), "on_failure") ?? "route";
   return value === "exit" || value === "succeed" ? value : "route";
 }
 
@@ -42,8 +42,8 @@ export function retryTarget(workflow: Workflow, nodeId: string): string | undefi
   const candidates = [
     node ? str(node.attrs, "retry_target") : undefined,
     node ? str(node.attrs, "fallback_retry_target") : undefined,
-    str(workflow.attrs, "retry_target"),
-    str(workflow.attrs, "fallback_retry_target"),
+    str(graphAttrs(workflow, node), "retry_target"),
+    str(graphAttrs(workflow, node), "fallback_retry_target"),
   ];
   return candidates.find((id) => id !== undefined && workflow.nodes.has(id));
 }

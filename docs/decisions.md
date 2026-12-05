@@ -18,7 +18,9 @@ pi-board runs a subset of the [Fabro workflow language](https://docs.fabro.sh/re
 | Versions and budget | custom attributes `budget`, `budget_steer` (graph) and `version` (node), not a Fabro standard. Tags `run/<id>/v<n>`, deleted on discard, kept on merge. For runs with versions, the merge takes the last version tag instead of the branch end. The budget expires softly (edges check `internal.budget_exhausted`), optionally with a one-time steer hint |
 | pi resources | custom attributes `pi.extensions`, `pi.skills`, `pi.mcp` (not a Fabro standard), node before graph, default like pi itself (load everything). Take effect when a pi session is opened, so in threads only via the first node |
 | Columns | from the run state, not from the graph: human gate/pi dialog → Pending; command/conditional or agent after the first command → Verify; agent/prompt before that → Working; finished → Merge |
-| Not supported | workflows with `parallel`, `parallel.fan_in`, `wait`, `stack.manager_loop`, `backend="acp"` or their own `output_schema` are rejected with a clear message |
+| Sub-workflows | `shape=house` with `stack.child_workflow` or `stack.child_dot_source` (Fabro's sub-workflow tutorial), expanded at load time into the parent graph (node IDs `<house>/<node>`), executed in the same run and worktree. pi-board extensions: `inputs.NAME` on the house node (with `{{ context.KEY }}`), nesting up to 3 levels below the top, inline children included. Fabro's parse-time `import="file.fabro"` is not supported yet |
+| Delivery via PR/MR | a run whose context has `pr_url` (set by `scripts/forge/pr-create.sh`) cannot be merged locally; the card shows the link |
+| Not supported | workflows with `parallel`, `parallel.fan_in`, `wait`, `backend="acp"` or their own `output_schema` are rejected with a clear message |
 
 ## Readings where Fabro's docs are open
 
@@ -27,6 +29,9 @@ pi-board runs a subset of the [Fabro workflow language](https://docs.fabro.sh/re
 - **Retries:** `max_retries=N` means N+1 attempts, only on execution errors (pi crashed, cannot start). An agent's `outcome: failed` is not retried. `default_max_retries` is 0.
 - **Labels** are compared without the shorthand, trimmed and case-insensitively.
 - **No matching edge** after a successful node: the run fails with a reference to the node.
+- **Sub-workflow outcome:** Fabro does not document it. pi-board: `succeeded` when the child reaches its exit (goal gates met) or `manager.stop_condition` applies; `failed` when a child stage fails without an edge, a visit limit is hit, the exit is reached over a failed stage, a goal gate stays unmet (a `retry_target` at the child's start or exit means no retry) or `manager.max_cycles` is exceeded. A house node is a node of the child around it, so its own errors (e.g. its `max_visits`) fail that child, or the run at the top level. `max_visits` on the house node limits the runs of its child and is checked before the child starts again.
+- **Sub-workflow context:** the child shares the run's context, so its changes reach the parent (Fabro: clone in, diff back; the same for one child running at a time). The child keeps its own graph settings (goal, fidelity, threads, limits, `retry_target`, `on_failure`, `model_stylesheet`, `pi.*`) and never falls back to the parent graph's (nodes without a model in the child's stylesheet use the `--model` default, not the parent's stylesheet); its threads never share a pi session with the parent.
+- **Sub-workflow restarts:** each start of the child is a fresh child run, as with a separate child engine: its visit counters, thread sessions and goal gates start over; the history of earlier runs stays visible. The child's start node has no visit limit; `max_visits` on the house node limits the runs. A `retry_target` that points at the child's start or exit means no retry (a goal gate restarting the child would loop, as every start resets the visit counters). At the top level a `retry_target` at the start is an ordinary loop over the whole workflow, bounded by `max_node_visits` like any other retry.
 - **Stylesheet:** per property the highest specificity wins (`*` < shape < `.class` < `#id`); the shape selector also matches the implicit shape (agent = `box`).
 
 ## Deliberately different from Fabro
@@ -37,6 +42,7 @@ pi-board runs a subset of the [Fabro workflow language](https://docs.fabro.sh/re
 - **Prompt nodes** (`tab`) always run in their own pi session with `--no-tools`, even with `thread_id`.
 - **Model switch in the thread:** the session keeps the model of the first node in the thread. A node with its own model therefore needs its own session (no `thread_id`).
 - **Goal workflow:** unlike Fabro, the completion audit does not run in the `work` thread but in its own session. It thus checks independently of the history and can use a different model; its result reaches `work` via the delta block.
+- **Sub-workflows run inline:** no polling and no separate child run; `manager.poll_interval` is ignored with a warning. Fabro's separate child runs (`fabro_run_create`, `--parent`) are not supported. As there is no polling, `manager.max_cycles` counts the child's stages per run of the child (its start not counted; Fabro: polling cycles), and `manager.stop_condition` ends the child as `succeeded` (Fabro: stops the child run).
 - **Routing JSON:** only from the response text (no `status.json` fallback). With `output_schema="routing"` there are up to `output_retries` (default 2) correction rounds in the same session.
 - **Extension dialogs:** `select`, `confirm`, `input` and `editor` from pi extensions appear as a question in the Pending column.
 - **Ignored with a warning:** `loop_restart`, `selection="random"` (deterministic).

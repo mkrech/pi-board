@@ -2,6 +2,7 @@
 
 import type { Attrs, DotGraph } from "../dot/parse.ts";
 import { type ConditionAst, parseCondition } from "./condition.ts";
+import type { Subflow } from "./subflow.ts";
 
 export type NodeType =
   | "start"
@@ -25,6 +26,7 @@ export const SUPPORTED_TYPES: ReadonlySet<NodeType> = new Set([
   "command",
   "human",
   "conditional",
+  "stack.manager_loop",
 ]);
 
 const SHAPE_TO_TYPE: Record<string, NodeType> = {
@@ -72,6 +74,10 @@ export interface WorkflowNode {
   line: number;
   /** Raw value of the type attribute if unknown (for validation) */
   unknownType?: string;
+  /** House nodes this node is nested in, outermost first (only for nodes of sub-workflows) */
+  scope?: string[];
+  /** ID in its own workflow file (only for nodes of sub-workflows) */
+  localId?: string;
 }
 
 export interface WorkflowEdge {
@@ -96,6 +102,8 @@ export interface Workflow {
   edges: WorkflowEdge[];
   undeclared: Map<string, number>;
   sourcePath?: string;
+  /** Expanded sub-workflows by house node ID */
+  subflows?: Map<string, Subflow>;
 }
 
 export function str(attrs: Attrs, key: string): string | undefined {
@@ -194,12 +202,20 @@ export function buildWorkflow(graph: DotGraph): Workflow {
   return { name: graph.name, attrs: graph.attrs, nodes, edges, undeclared: graph.undeclared };
 }
 
+/**
+ * Graph-level default for a node. Nodes of sub-workflows never fall back to the parent graph:
+ * their own graph's defaults were copied onto them when the child was expanded.
+ */
+export function graphAttrs(workflow: Workflow, node: WorkflowNode | undefined): Attrs {
+  return node?.scope ? {} : workflow.attrs;
+}
+
 export function outgoing(workflow: Workflow, nodeId: string): WorkflowEdge[] {
   return workflow.edges.filter((e) => e.from === nodeId);
 }
 
 export function startNode(workflow: Workflow): WorkflowNode | undefined {
-  return [...workflow.nodes.values()].find((n) => n.type === "start");
+  return [...workflow.nodes.values()].find((n) => n.type === "start" && !n.scope);
 }
 
 export function isLlmNode(node: WorkflowNode): boolean {

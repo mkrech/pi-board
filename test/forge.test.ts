@@ -1,0 +1,253 @@
+// Forge scripts (examples/workflows/scripts/forge): push, PR/MR and CI with fake gh/glab, real git.
+
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, describe, it } from "node:test";
+import { BUNDLED_WORKFLOWS } from "../src/board/manager.ts";
+import { runShell } from "../src/exec/local.ts";
+import { extractDirective } from "../src/workflow/routing.ts";
+import { createRunState } from "../src/engine/state.ts";
+import { loadWorkflowSource } from "../src/workflow/load.ts";
+import { cardHints, statusLine } from "../src/tui/cards.ts";
+import { renderDetail } from "../src/tui/detail-view.ts";
+
+const roots: string[] = [];
+after(() => {
+  for (const r of roots) rmSync(r, { recursive: true, force: true });
+});
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8" });
+
+/** Fake gh and glab: log their arguments, answer from FAKE_* variables */
+const FAKE = `#!/bin/sh
+echo "$(basename "$0") $*" >> "$FAKE_LOG"
+case "$(basename "$0") $1 $2" in
+  "gh auth status" | "glab auth status") exit "\${FAKE_AUTH_EXIT:-0}" ;;
+  "gh pr list") echo "\${FAKE_PR_LIST:-[]}" ;;
+  "gh pr create") echo "Creating pull request"; echo "https://github.com/o/r/pull/7" ;;
+  "gh pr checks")
+    case "$*" in
+      *--watch*) echo "ci  fail"; exit "\${FAKE_WATCH_EXIT:-0}" ;;
+      *)
+        if [ -n "$FAKE_CHECKS_ERROR" ]; then echo "$FAKE_CHECKS_ERROR"; exit 1; fi
+        echo "\${FAKE_CHECKS:-[]}" ;;
+    esac ;;
+  "gh run list") echo '[{"databaseId":42}]' ;;
+  "gh run view") echo "boom in job" ;;
+  "glab mr create") echo "https://gitlab.example.com/o/r/-/merge_requests/5" ;;
+  "glab api "*)
+    case "$2" in
+      *merge_requests*) echo "[]" ;;
+      *pipelines/9/jobs*) echo '[{"id":11}]' ;;
+      *pipelines*)
+        if [ -n "$FAKE_API_ERROR" ]; then echo "$FAKE_API_ERROR"; exit 1; fi
+        echo "\${FAKE_PIPELINE:-[]}" ;;
+      *jobs/11/trace*) echo "trace boom" ;;
+    esac ;;
+esac
+`;
+
+/** Repo with origin (path contains the forge name), main pushed and a run branch with a plan */
+function setup(forge = "github") {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "pi-board-forge-")));
+  roots.push(root);
+  const origin = join(root, forge, "origin.git");
+  mkdirSync(origin, { recursive: true });
+  git(origin, "init", "--bare", "-q");
+  const repo = join(root, "repo");
+  mkdirSync(repo);
+  git(repo, "init", "-q");
+  writeFileSync(join(repo, "a.txt"), "a\n");
+  git(repo, "add", ".");
+  git(repo, "commit", "-q", "-m", "init");
+  git(repo, "remote", "add", "origin", origin);
+  git(repo, "push", "-q", "origin", "main");
+  git(repo, "switch", "-q", "-c", "run/r1");
+  mkdirSync(join(repo, ".scratch", "calc"), { recursive: true });
+  writeFileSync(join(repo, ".scratch", "calc", "plan.md"), "# Plan\n- step one\n");
+  git(repo, "add", ".");
+  git(repo, "commit", "-q", "-m", "plan");
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  for (const name of ["gh", "glab"]) {
+    writeFileSync(join(bin, name), FAKE);
+    chmodSync(join(bin, name), 0o755);
+  }
+  const log = join(root, "calls.log");
+  writeFileSync(log, "");
+  return { root, origin, repo, bin, log };
+}
+
+async function run(script: string, ctx: ReturnType<typeof setup>, env: Record<string, string> = {}) {
+  const text = readFileSync(join(BUNDLED_WORKFLOWS, "scripts", "forge", script), "utf8");
+  const result = await runShell({
+    cwd: ctx.repo,
+    script: text,
+    language: "shell",
+    env: {
+      PATH: `${ctx.bin}:${process.env.PATH}`,
+      FAKE_LOG: ctx.log,
+      PI_BOARD_RUN_ID: "r1",
+      PI_BOARD_TITLE: "Calculator",
+      PI_BOARD_BRANCH: "run/r1",
+      PI_BOARD_BASE_BRANCH: "main",
+      PI_BOARD_CI_APPEAR: "0",
+      PI_BOARD_CI_POLL: "0",
+      ...env,
+    },
+    signal: new AbortController().signal,
+    onOutput: () => {},
+  });
+  return { ...result, calls: readFileSync(ctx.log, "utf8") };
+}
+
+describe("forge: plan-path.sh", () => {
+  it("puts the plan.md of the run branch into the context", async () => {
+    const r = await run("plan-path.sh", setup());
+    assert.equal(r.exitCode, 0, r.output);
+    assert.deepEqual(extractDirective(r.output).directive?.context_updates, { plan_path: ".scratch/calc/plan.md" });
+  });
+
+  it("fails if several plan.md changed", async () => {
+    const ctx = setup();
+    mkdirSync(join(ctx.repo, ".scratch", "other"), { recursive: true });
+    writeFileSync(join(ctx.repo, ".scratch", "other", "plan.md"), "# Other\n");
+    git(ctx.repo, "add", ".");
+    git(ctx.repo, "commit", "-q", "-m", "second plan");
+    const r = await run("plan-path.sh", ctx);
+    assert.equal(r.exitCode, 1);
+    assert.match(r.output, /^FAIL: several plan\.md changed/m);
+  });
+});
+
+describe("forge: pr-create.sh", () => {
+  it("GitHub: pushes the run branch, opens the PR with the run title and returns pr_url", async () => {
+    const ctx = setup("github");
+    const r = await run("pr-create.sh", ctx);
+    assert.equal(r.exitCode, 0, r.output);
+    assert.match(git(ctx.origin, "branch", "--list", "run/r1"), /run\/r1/, "branch pushed to origin");
+    assert.match(r.calls, /gh pr create --base main --head run\/r1 --title Calculator --body-file /);
+    assert.deepEqual(extractDirective(r.output).directive?.context_updates, { pr_url: "https://github.com/o/r/pull/7" });
+  });
+
+  it("GitHub: reuses an open PR of the branch (after CI fixes)", async () => {
+    const r = await run("pr-create.sh", setup("github"), { FAKE_PR_LIST: '[{"url":"https://github.com/o/r/pull/3"}]' });
+    assert.equal(r.exitCode, 0, r.output);
+    assert.doesNotMatch(r.calls, /pr create/);
+    assert.deepEqual(extractDirective(r.output).directive?.context_updates, { pr_url: "https://github.com/o/r/pull/3" });
+  });
+
+  it("GitLab: opens a merge request with glab", async () => {
+    const r = await run("pr-create.sh", setup("gitlab"));
+    assert.equal(r.exitCode, 0, r.output);
+    assert.match(r.calls, /glab mr create --source-branch run\/r1 --target-branch main --title Calculator/);
+    assert.deepEqual(extractDirective(r.output).directive?.context_updates, { pr_url: "https://gitlab.example.com/o/r/-/merge_requests/5" });
+  });
+
+  it("fails with a FAIL line if origin is neither GitHub nor GitLab", async () => {
+    const r = await run("pr-create.sh", setup("forgejo"));
+    assert.equal(r.exitCode, 1);
+    assert.match(r.output, /^FAIL: origin .* is neither GitHub nor GitLab; set PI_BOARD_FORGE/m);
+  });
+
+  it("PI_BOARD_FORGE overrides the detection (self-hosted)", async () => {
+    const r = await run("pr-create.sh", setup("forgejo"), { PI_BOARD_FORGE: "github" });
+    assert.equal(r.exitCode, 0, r.output);
+  });
+});
+
+describe("forge: ci-wait.sh", () => {
+  it("GitHub: green checks pass", async () => {
+    const r = await run("ci-wait.sh", setup("github"), { FAKE_CHECKS: '[{"name":"ci"}]' });
+    assert.equal(r.exitCode, 0, r.output);
+    assert.match(r.calls, /gh pr checks run\/r1 --watch/);
+  });
+
+  it("GitHub: red checks fail with the logs of the failed jobs", async () => {
+    const r = await run("ci-wait.sh", setup("github"), { FAKE_CHECKS: '[{"name":"ci"}]', FAKE_WATCH_EXIT: "1" });
+    assert.equal(r.exitCode, 1);
+    assert.match(r.output, /boom in job/);
+    assert.match(r.output, /^FAIL: CI checks of run\/r1 failed/m);
+  });
+
+  it("GitHub: without checks there is nothing to wait for", async () => {
+    const r = await run("ci-wait.sh", setup("github"));
+    assert.equal(r.exitCode, 0, r.output);
+    assert.match(r.output, /No CI checks reported/);
+  });
+
+  it("GitLab: a failed pipeline fails with the job traces", async () => {
+    const r = await run("ci-wait.sh", setup("gitlab"), { FAKE_PIPELINE: '[{"id":9,"status":"failed","web_url":"u"}]' });
+    assert.equal(r.exitCode, 1);
+    assert.match(r.output, /trace boom/);
+    assert.match(r.output, /^FAIL: CI pipeline of run\/r1 failed/m);
+  });
+
+  it("fails instead of passing if the CLI is missing, not logged in or the API fails", async () => {
+    // PATH with node, but without gh (the real gh may be installed)
+    const ctx = setup("github");
+    const nodeOnly = join(ctx.root, "node-only");
+    mkdirSync(nodeOnly);
+    execFileSync("ln", ["-s", process.execPath, join(nodeOnly, "node")]);
+    const missing = await run("ci-wait.sh", ctx, { PATH: `${nodeOnly}:/usr/bin:/bin`, PI_BOARD_FORGE: "github" });
+    assert.equal(missing.exitCode, 1);
+    assert.match(missing.output, /^FAIL: gh is not installed/m);
+
+    const auth = await run("ci-wait.sh", setup("github"), { FAKE_AUTH_EXIT: "1" });
+    assert.equal(auth.exitCode, 1);
+    assert.match(auth.output, /^FAIL: gh is not logged in/m);
+
+    const api = await run("ci-wait.sh", setup("github"), { FAKE_CHECKS_ERROR: "HTTP 401: Bad credentials" });
+    assert.equal(api.exitCode, 1);
+    assert.match(api.output, /HTTP 401[\s\S]*^FAIL: could not read the checks of run\/r1/m);
+
+    const lab = await run("ci-wait.sh", setup("gitlab"), { FAKE_API_ERROR: "404 Project Not Found" });
+    assert.equal(lab.exitCode, 1);
+    assert.match(lab.output, /404 Project Not Found[\s\S]*^FAIL: could not read the pipelines of run\/r1/m);
+  });
+
+  it("GitLab: skipped pipelines and pipelines waiting for a manual job count as done", async () => {
+    for (const status of ["skipped", "manual"]) {
+      const r = await run("ci-wait.sh", setup("gitlab"), { FAKE_PIPELINE: `[{"id":9,"status":"${status}","web_url":"u"}]` });
+      assert.equal(r.exitCode, 0, `${status}: ${r.output}`);
+    }
+  });
+
+  it("GitLab: a successful pipeline passes", async () => {
+    const r = await run("ci-wait.sh", setup("gitlab"), { FAKE_PIPELINE: '[{"id":9,"status":"success","web_url":"u"}]' });
+    assert.equal(r.exitCode, 0, r.output);
+  });
+});
+
+describe("forge: card of a run delivered as PR/MR", () => {
+  it("shows the link and offers only discard", () => {
+    const { workflow } = loadWorkflowSource('digraph W { start [shape=Mdiamond]; exit [shape=Msquare]; start -> exit }');
+    const state = createRunState({
+      id: "p1", title: "Calc", workflow: workflow!, workflowPath: "", repo: "", repoName: "", worktree: "/tmp/p",
+      branch: "run/p1", baseBranch: "main", inputs: {},
+    });
+    state.status = "succeeded";
+    const plain = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
+    assert.match(plain(cardHints(state, "merge", false)), /\[m\]erge/);
+    state.context.pr_url = "https://github.com/o/r/pull/7";
+    assert.equal(plain(statusLine(state, Date.now())), "✓ PR github.com/o/r/pull/7");
+    assert.equal(plain(cardHints(state, "merge", false)), "[d]iscard");
+  });
+
+  it("the detail view does not offer m merge for a PR run", () => {
+    const { workflow } = loadWorkflowSource('digraph W { start [shape=Mdiamond]; exit [shape=Msquare]; start -> exit }');
+    const state = createRunState({
+      id: "p2", title: "Calc", workflow: workflow!, workflowPath: "", repo: "", repoName: "", worktree: "/tmp/p",
+      branch: "run/p2", baseBranch: "main", inputs: {},
+    });
+    state.status = "succeeded";
+    const footer = () => renderDetail({ run: state, stageIndex: 0, scroll: 0, unvisited: [], now: Date.now() }, 200, 30).join("\n");
+    assert.match(footer(), /m merge/);
+    state.context.pr_url = "https://github.com/o/r/pull/7";
+    assert.doesNotMatch(footer(), /m merge/);
+  });
+});

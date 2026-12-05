@@ -3,6 +3,7 @@
 import type { RunState, StageRecord } from "../engine/types.ts";
 import { columnFor } from "../board/columns.ts";
 import { remainingOf } from "../engine/runner.ts";
+import { prUrlOf } from "../engine/state.ts";
 import { COLUMN_COLOR, diffText, elapsed, spinner, statusLine } from "./cards.ts";
 import { box, c, fit, formatDuration, formatRunCost, formatTokens, sanitize, spread, wrapText } from "./draw.ts";
 
@@ -167,6 +168,8 @@ export function renderDetail(model: DetailModel, width: number, height: number):
   }, bodyHeight);
 
   for (let i = 0; i < bodyHeight; i++) out.push(`${left[i] ?? ""} ${right[i] ?? ""}`);
-  out.push(fit(c.gray(" ↑↓ stage  PgUp/PgDn scroll  w watch  s steer  a answer  D diff  m merge  r resume  f finish  b budget  x abort  esc back"), width));
+  // a run delivered as a pull request is merged on the forge, not with m
+  const merge = prUrlOf(run) ? "" : "  m merge";
+  out.push(fit(c.gray(` ↑↓ stage  PgUp/PgDn scroll  w watch  s steer  a answer  D diff${merge}  r resume  f finish  b budget  x abort  esc back`), width));
   return out.slice(0, height).map((l) => fit(l, width));
 }

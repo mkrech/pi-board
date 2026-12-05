@@ -48,3 +48,9 @@ export function createRunState(options: NewRunOptions): RunState {
     updatedAt: now,
   };
 }
+
+/** URL of the pull/merge request a run opened (context key pr_url, set by scripts/forge/pr-create.sh) */
+export function prUrlOf(state: RunState): string | undefined {
+  const url = state.context.pr_url;
+  return typeof url === "string" && url.trim() !== "" ? url.trim() : undefined;
+}
