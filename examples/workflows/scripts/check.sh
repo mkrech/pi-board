@@ -1,5 +1,5 @@
-# Checks eines Runs (läuft im Worktree). Konvention für .board/check.sh: README, Abschnitt "Checks".
-# Ohne .board/check.sh nur npm test bei package.json, sonst rot: kein Run wird grün, ohne dass etwas geprüft wurde.
+# Checks of a run (runs in the worktree). Convention for .board/check.sh: README, section "Checks".
+# Without .board/check.sh only npm test when package.json exists, otherwise red: no run goes green without anything being checked.
 if [ -f .board/check.sh ]; then
   sh .board/check.sh
   exit $?
@@ -8,5 +8,5 @@ if [ -f package.json ]; then
   npm test
   exit $?
 fi
-echo 'FAIL: Kein Check konfiguriert, .board/check.sh anlegen (Vorlage: pi-board init)'
+echo 'FAIL: No check configured, create .board/check.sh (template: pi-board init)'
 exit 1

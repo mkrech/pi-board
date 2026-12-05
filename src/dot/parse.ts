@@ -1,12 +1,12 @@
-// Parser für die DOT-Teilmenge, die Fabro verwendet (https://docs.fabro.sh/reference/dot-language).
+// Parser for the DOT subset that Fabro uses (https://docs.fabro.sh/reference/dot-language).
 //
-// Abweichend vom Standard-DOT erlaubt Fabro unquotierte Werte mit Bindestrichen, Punkten und
-// Einheiten (claude-sonnet-4-5, gpt-5.4, 900s). Deshalb ein eigener kleiner Parser statt einer
-// Graphviz-Bibliothek. Ergebnis ist ein flaches Modell: Graph-Attribute, deklarierte Knoten mit
-// bereits angewendeten Defaults und Klassen aus Subgraph-Labels, sowie expandierte Kanten.
+// Unlike standard DOT, Fabro allows unquoted values with hyphens, dots and units
+// (claude-sonnet-4-5, gpt-5.4, 900s). Hence a small parser of our own instead of a
+// Graphviz library. The result is a flat model: graph attributes, declared nodes with
+// defaults and classes from subgraph labels already applied, and expanded edges.
 
 export interface AttrValue {
-  /** Rohtext ohne Anführungszeichen, Escapes aufgelöst */
+  /** Raw text without quotes, escapes resolved */
   text: string;
   quoted: boolean;
 }
@@ -16,7 +16,7 @@ export type Attrs = Record<string, AttrValue>;
 export interface DotNode {
   id: string;
   attrs: Attrs;
-  /** Klassen aus Subgraph-Labels (zusätzlich zu einem class-Attribut) */
+  /** Classes from subgraph labels (in addition to a class attribute) */
   subgraphClasses: string[];
   line: number;
 }
@@ -33,7 +33,7 @@ export interface DotGraph {
   attrs: Attrs;
   nodes: Map<string, DotNode>;
   edges: DotEdge[];
-  /** Knoten, die nur in Kanten vorkommen, aber nie deklariert wurden (mit erster Zeile) */
+  /** Nodes that only appear in edges but were never declared (with first line) */
   undeclared: Map<string, number>;
 }
 
@@ -41,7 +41,7 @@ export class DotParseError extends Error {
   readonly line: number;
   readonly column: number;
   constructor(message: string, line: number, column: number) {
-    super(`${message} (Zeile ${line}, Spalte ${column})`);
+    super(`${message} (line ${line}, column ${column})`);
     this.name = "DotParseError";
     this.line = line;
     this.column = column;
@@ -96,7 +96,7 @@ export function tokenize(source: string): Token[] {
       const startCol = col;
       advance(2);
       while (i < source.length && !(source[i] === "*" && source[i + 1] === "/")) advance();
-      if (i >= source.length) throw new DotParseError("Blockkommentar nicht geschlossen", startLine, startCol);
+      if (i >= source.length) throw new DotParseError("Unclosed block comment", startLine, startCol);
       advance(2);
       continue;
     }
@@ -119,7 +119,7 @@ export function tokenize(source: string): Token[] {
         if (source[i] === "\\" && i + 1 < source.length) {
           const next = source[i + 1]!;
           const map: Record<string, string> = { n: "\n", t: "\t", '"': '"', "\\": "\\" };
-          // Unbekannte Escapes bleiben erhalten (z. B. \d in Regex-Bedingungen)
+          // Unknown escapes are kept (e.g. \d in regex conditions)
           text += map[next] ?? `\\${next}`;
           advance(2);
           continue;
@@ -127,7 +127,7 @@ export function tokenize(source: string): Token[] {
         text += source[i];
         advance();
       }
-      if (i >= source.length) throw new DotParseError("String nicht geschlossen", startLine, startCol);
+      if (i >= source.length) throw new DotParseError("Unclosed string", startLine, startCol);
       advance();
       tokens.push({ kind: "string", text, line: startLine, column: startCol });
       continue;
@@ -152,12 +152,12 @@ const ID_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 interface Scope {
   nodeDefaults: Attrs;
   edgeDefaults: Attrs;
-  /** Knoten, die in diesem Subgraph (oder tiefer) deklariert wurden */
+  /** Nodes declared in this subgraph (or deeper) */
   members: Set<string>;
   attrs: Attrs;
 }
 
-/** Wandelt ein Subgraph-Label in einen CSS-Klassennamen: "Loop A" -> "loop-a" */
+/** Turns a subgraph label into a CSS class name: "Loop A" -> "loop-a" */
 export function labelToClass(label: string): string {
   return label
     .trim()
@@ -190,16 +190,16 @@ export function parseDot(source: string): DotGraph {
     undeclared: new Map(),
   };
 
-  // Kopf: digraph Name {
-  if (isWord("strict")) fail("'strict' wird nicht unterstützt");
-  if (isWord("graph")) fail("Nur 'digraph' wird unterstützt, nicht 'graph'");
+  // Header: digraph Name {
+  if (isWord("strict")) fail("'strict' is not supported");
+  if (isWord("graph")) fail("Only 'digraph' is supported, not 'graph'");
   if (!isWord("digraph")) fail("'digraph' erwartet");
   next();
   const nameTok = peek();
   if (nameTok.kind === "word" || nameTok.kind === "string") {
     graph.name = next().text;
   } else {
-    fail("Graph-Name fehlt");
+    fail("Graph name missing");
   }
   expectPunct("{");
 
@@ -210,7 +210,7 @@ export function parseDot(source: string): DotGraph {
     const tok = next();
     if (tok.kind === "string") return { text: tok.text, quoted: true };
     if (tok.kind === "word") return { text: tok.text, quoted: false };
-    return fail(`Wert erwartet, '${tok.text || "Dateiende"}' gefunden`, tok);
+    return fail(`Value expected, found '${tok.text || "end of file"}'`, tok);
   };
 
   const parseAttrList = (): Attrs => {
@@ -219,7 +219,7 @@ export function parseDot(source: string): DotGraph {
       next();
       while (!isPunct("]")) {
         const keyTok = next();
-        if (keyTok.kind !== "word" && keyTok.kind !== "string") fail("Attributname erwartet", keyTok);
+        if (keyTok.kind !== "word" && keyTok.kind !== "string") fail("Attribute name expected", keyTok);
         expectPunct("=");
         attrs[keyTok.text] = parseValue();
         if (isPunct(",") || isPunct(";")) next();
@@ -232,9 +232,9 @@ export function parseDot(source: string): DotGraph {
 
   const parseNodeId = (): Token => {
     const tok = next();
-    if (tok.kind !== "word" && tok.kind !== "string") fail("Knoten-ID erwartet", tok);
+    if (tok.kind !== "word" && tok.kind !== "string") fail("Node ID expected", tok);
     if (!ID_RE.test(tok.text)) {
-      fail(`Ungültige Knoten-ID '${tok.text}' (Buchstabe oder _ am Anfang, dann Buchstaben, Ziffern, _)`, tok);
+      fail(`Invalid node ID '${tok.text}' (letter or _ first, then letters, digits, _)`, tok);
     }
     return tok;
   };
@@ -244,7 +244,7 @@ export function parseDot(source: string): DotGraph {
     if (existing) {
       Object.assign(existing.attrs, attrs);
     } else {
-      // Defaults aller umschließenden Scopes, innere überschreiben äußere
+      // Defaults of all enclosing scopes, inner ones override outer ones
       const merged: Attrs = {};
       for (const scope of scopes) Object.assign(merged, scope.nodeDefaults);
       Object.assign(merged, attrs);
@@ -270,7 +270,7 @@ export function parseDot(source: string): DotGraph {
       if (isWord("subgraph") || isPunct("{")) {
         if (isWord("subgraph")) {
           next();
-          if (peek().kind === "word" || peek().kind === "string") next(); // Name ist optional
+          if (peek().kind === "word" || peek().kind === "string") next(); // name is optional
         }
         expectPunct("{");
         const scope: Scope = { nodeDefaults: {}, edgeDefaults: {}, members: new Set(), attrs: {} };
@@ -300,7 +300,7 @@ export function parseDot(source: string): DotGraph {
         continue;
       }
 
-      // key = value (Graph- bzw. Subgraph-Attribut)
+      // key = value (graph or subgraph attribute)
       if ((tok.kind === "word" || tok.kind === "string") && isPunct("=", peek(1))) {
         const key = next().text;
         next();
@@ -308,13 +308,13 @@ export function parseDot(source: string): DotGraph {
         continue;
       }
 
-      // Knoten oder Kantenkette
+      // node or edge chain
       const first = parseNodeId();
       if (peek().kind === "arrow") {
         const chain: Token[] = [first];
         while (peek().kind === "arrow") {
           next();
-          if (isPunct("{") || isWord("subgraph")) fail("Subgraphen als Kantenziel werden nicht unterstützt");
+          if (isPunct("{") || isWord("subgraph")) fail("Subgraphs as edge targets are not supported");
           chain.push(parseNodeId());
         }
         const explicit = parseAttrList();
@@ -333,9 +333,9 @@ export function parseDot(source: string): DotGraph {
 
   parseStatements();
   expectPunct("}");
-  if (peek().kind !== "eof") fail("Nach dem Graph darf nichts mehr folgen");
+  if (peek().kind !== "eof") fail("Nothing may follow the graph");
 
-  // Knoten, die erst nach ihrer Verwendung in einer Kante deklariert wurden, sind deklariert.
+  // Nodes declared only after their use in an edge count as declared.
   for (const id of graph.nodes.keys()) graph.undeclared.delete(id);
   return graph;
 }

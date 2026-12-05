@@ -1,6 +1,6 @@
-<!-- Aus Fabro übernommen (.fabro/workflows/implement-plan/prompts/simplify.md, https://github.com/fabro-sh/fabro).
-     Geändert: ${AGENT_TOOL_NAME} durch das Tool `subagent` von pi-subagents ersetzt, Vordergrund und Fallback ergänzt;
-     Phase 1 diffte gegen die Basis statt `git diff` (pi-board committet nach jeder Stage einen Checkpoint). -->
+<!-- Adopted from Fabro (.fabro/workflows/implement-plan/prompts/simplify.md, https://github.com/fabro-sh/fabro).
+     Changed: ${AGENT_TOOL_NAME} replaced by the `subagent` tool from pi-subagents, foreground and fallback added;
+     phase 1 diffs against the base instead of `git diff` (pi-board commits a checkpoint after every stage). -->
 
 # Simplify: Code Review and Cleanup
 

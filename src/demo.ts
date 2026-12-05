@@ -1,4 +1,4 @@
-// Demo-Modus: simulierte pi-Sessions und Commands, damit man das Board ohne Tokens ausprobieren kann.
+// Demo mode: simulated pi sessions and commands, so you can try the board without tokens.
 
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,16 +23,16 @@ function answerFor(prompt: string, nodeId: string): string {
   if (prompt.includes("## Routing")) {
     const approve = Math.random() < 0.65;
     return approve
-      ? `Die Änderungen decken den Plan ab, Tests sind vorhanden.\n\n{"outcome": "succeeded", "preferred_next_label": "Approve"}`
-      : `Zwei Punkte fehlen noch: Header Retry-After und ein Test für den Grenzfall.\n\n{"outcome": "succeeded", "preferred_next_label": "Changes", "context_updates": {"review_notes": "Retry-After-Header fehlt; Test für Limit exakt erreicht fehlt"}}`;
+      ? `The changes cover the plan, tests are in place.\n\n{"outcome": "succeeded", "preferred_next_label": "Approve"}`
+      : `Two things are still missing: the Retry-After header and a test for the edge case.\n\n{"outcome": "succeeded", "preferred_next_label": "Changes", "context_updates": {"review_notes": "Retry-After header missing; test for exactly reaching the limit missing"}}`;
   }
   if (nodeId === "plan") {
-    return "1. Middleware rateLimit in src/middleware anlegen\n2. Limits pro IP und pro User, Werte aus der Konfiguration\n3. Redis als Speicher, In-Memory-Fallback für Tests\n4. Tests für Grenzwerte und 429-Antwort\n\nOffene Frage: Soll das Limit pro Route konfigurierbar sein?";
+    return "1. Create rateLimit middleware in src/middleware\n2. Limits per IP and per user, values from the configuration\n3. Redis as storage, in-memory fallback for tests\n4. Tests for boundary values and the 429 response\n\nOpen question: should the limit be configurable per route?";
   }
   if (nodeId === "diagnose") {
-    return "Ursache: parseConfig verliert verschachtelte Werte, weil Object.assign nur flach kopiert. Reproduktion: test/config.nested.test.ts schlägt fehl. Plan: deepMerge verwenden.";
+    return "Cause: parseConfig loses nested values because Object.assign only copies shallowly. Reproduction: test/config.nested.test.ts fails. Plan: use deepMerge.";
   }
-  return "Erledigt. Änderungen sind im Worktree, die Tests laufen lokal grün.";
+  return "Done. Changes are in the worktree, the tests pass locally.";
 }
 
 class DemoSession implements LlmSession {
@@ -51,7 +51,7 @@ class DemoSession implements LlmSession {
     const log = this.options.onLog;
     const steps = this.options.kind === "agent" ? rand(2, 4) : 0;
     log({ kind: "text", text: "" });
-    const intro = this.options.kind === "agent" ? "Ich schaue mir zuerst den bestehenden Code an und setze dann die Aufgabe um." : "Ich fasse den Plan zusammen.";
+    const intro = this.options.kind === "agent" ? "I will look at the existing code first and then implement the task." : "Let me summarize the plan.";
     for (const word of intro.split(" ")) {
       if (signal.aborted) return { text: "", aborted: true };
       log({ kind: "text", text: `${word} `, append: true });
@@ -82,11 +82,11 @@ class DemoSession implements LlmSession {
   }
 
   async steer(text: string) {
-    this.options.onLog({ kind: "info", text: `(Demo) Steer angekommen: ${text}` });
+    this.options.onLog({ kind: "info", text: `(demo) steer received: ${text}` });
   }
 
   async followUp(text: string) {
-    this.options.onLog({ kind: "info", text: `(Demo) Follow-up vorgemerkt: ${text}` });
+    this.options.onLog({ kind: "info", text: `(demo) follow-up queued: ${text}` });
   }
 
   async abort() {
@@ -110,9 +110,9 @@ function demoExecutors(run: RunState): Executors {
         "> npm test",
         "",
         "  rateLimit",
-        "    ✓ lässt Requests unter dem Limit durch",
-        fail ? "    ✗ antwortet mit 429 über dem Limit" : "    ✓ antwortet mit 429 über dem Limit",
-        fail ? "      Expected status 429, received 200" : "    ✓ setzt Retry-After",
+        "    ✓ lets requests under the limit through",
+        fail ? "    ✗ responds with 429 over the limit" : "    ✓ responds with 429 over the limit",
+        fail ? "      Expected status 429, received 200" : "    ✓ sets Retry-After",
         "",
         fail ? "  1 failing, 11 passing" : "  12 passing",
       ];

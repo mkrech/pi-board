@@ -1,9 +1,9 @@
-# Prüft das Ergebnis von write_plan (create-plan und create-plan-from-task):
-# - genau eine plan.md wurde angelegt oder geändert und ist nicht leer
-# - .board/build.sh und .board/check.sh sind da; Check-Skripte, die es schon gab, sind unverändert
-# - build.sh und lint.sh laufen auf dem jetzigen Stand grün, check.sh mit PI_BOARD_ALLOW_NO_TESTS=1
-#   (sonst scheitern die Vorprüfungen von implement-plan sofort)
-# - sonst wurden nur GLOSSARY.md, ADRs unter docs/adr/ und neue Check-Skripte geändert
+# Checks the result of write_plan (create-plan and create-plan-from-task):
+# - exactly one plan.md was created or changed and is not empty
+# - .board/build.sh and .board/check.sh are present; check scripts that already existed are unchanged
+# - build.sh and lint.sh run green on the current state, check.sh with PI_BOARD_ALLOW_NO_TESTS=1
+#   (otherwise the preflight checks of implement-plan fail immediately)
+# - otherwise only GLOSSARY.md, ADRs under docs/adr/ and new check scripts were changed
 base=$PI_BOARD_BASE_BRANCH
 changed=$(git diff --name-only "$base"...HEAD)
 fail=0
@@ -12,42 +12,42 @@ plans=$(printf '%s\n' "$changed" | grep -E '(^|/)plan[.]md$' || true)
 count=$(printf '%s\n' "$plans" | grep -c . || true)
 plan=$plans
 if [ "$count" -eq 0 ]; then
-  echo 'FAIL: keine plan.md angelegt oder geändert'
+  echo 'FAIL: no plan.md created or changed'
   fail=1
 elif [ "$count" -gt 1 ]; then
-  echo 'FAIL: mehrere plan.md geändert, erwartet genau eine:'
+  echo 'FAIL: several plan.md changed, expected exactly one:'
   echo "$plans"
   fail=1
 elif [ ! -s "$plan" ]; then
-  echo "FAIL: $plan ist leer"
+  echo "FAIL: $plan is empty"
   fail=1
 fi
 
 for f in check build; do
-  if [ ! -f ".board/$f.sh" ]; then echo "FAIL: .board/$f.sh fehlt (anlegen, siehe Abschnitt Checks anlegen)"; fail=1; fi
+  if [ ! -f ".board/$f.sh" ]; then echo "FAIL: .board/$f.sh missing (create it, see section Creating checks)"; fail=1; fi
 done
 for f in .board/check.sh .board/build.sh .board/lint.sh; do
   if git cat-file -e "$base:$f" 2>/dev/null && printf '%s\n' "$changed" | grep -q -x -F "$f"; then
-    echo "FAIL: $f gab es schon, sie darf nicht geändert werden"
+    echo "FAIL: $f already existed, it must not be changed"
     fail=1
   fi
 done
 
 other=$(printf '%s\n' "$changed" | grep -v -E '(^|/)plan[.]md$' | grep -v -E '^(GLOSSARY[.]md|docs/adr/|[.]board/(check|build|lint)[.]sh$)' || true)
 if [ -n "$other" ]; then
-  echo 'FAIL: der Plan-Run darf nur plan.md, GLOSSARY.md, docs/adr/ und fehlende .board/check.sh, build.sh, lint.sh anlegen; geändert wurden auch:'
+  echo 'FAIL: the plan run may only create plan.md, GLOSSARY.md, docs/adr/ and missing .board/check.sh, build.sh, lint.sh; also changed:'
   echo "$other"
   fail=1
 fi
 
 for f in build lint; do
   if [ -f ".board/$f.sh" ] && ! sh ".board/$f.sh" >/dev/null 2>&1; then
-    echo "FAIL: .board/$f.sh ist auf dem aktuellen Stand rot (die Vorprüfung von implement-plan würde sofort scheitern)"
+    echo "FAIL: .board/$f.sh is red on the current state (the preflight of implement-plan would fail immediately)"
     fail=1
   fi
 done
 if [ -f .board/check.sh ] && ! PI_BOARD_ALLOW_NO_TESTS=1 sh .board/check.sh >/dev/null 2>&1; then
-  echo 'FAIL: .board/check.sh ist mit PI_BOARD_ALLOW_NO_TESTS=1 rot'
+  echo 'FAIL: .board/check.sh is red with PI_BOARD_ALLOW_NO_TESTS=1'
   fail=1
 fi
 

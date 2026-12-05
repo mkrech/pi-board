@@ -1,5 +1,5 @@
-// Quick: direkt umsetzen, Checks mit Fix-Schleife, keine Gates.
-// Modell über Kiro (Extension pi-provider-kiro), in graph [...] übernehmen:
+// Quick: implement directly, checks with a fix loop, no gates.
+// Model via Kiro (extension pi-provider-kiro), add to graph [...]:
 //   model_stylesheet="* { model: kiro/claude-sonnet-5-5; reasoning_effort: medium; }"
 
 digraph Quick {
@@ -12,8 +12,8 @@ digraph Quick {
         label = "Implementation"
         node [thread_id="impl", fidelity="full"]
 
-        implement [label="Implement", prompt="Setze um: {{ goal }}\nHalte die Änderung klein und führe vorhandene Tests aus."]
-        fix       [label="Fix", prompt="Die Checks schlagen fehl. Behebe die Ursache."]
+        implement [label="Implement", prompt="Implement: {{ goal }}\nKeep the change small and run the existing tests."]
+        fix       [label="Fix", prompt="The checks are failing. Fix the root cause."]
     }
 
     checks [label="Checks", script="@scripts/check.sh"]

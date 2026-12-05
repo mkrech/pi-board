@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// pi-board: Kanban-TUI, die Fabro-Workflows (DOT) mit dem pi coding agent ausführt.
+// pi-board: Kanban TUI that runs Fabro workflows (DOT) with the pi coding agent.
 
 import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -12,22 +12,22 @@ import { repoRoot } from "../src/exec/git.ts";
 import { BoardApp } from "../src/tui/app.ts";
 import { loadWorkflowFile } from "../src/workflow/load.ts";
 
-const HELP = `pi-board – Fabro-Workflows mit pi auf einem Kanban-Board ausführen
+const HELP = `pi-board – run Fabro workflows with pi on a Kanban board
 
-Verwendung:
-  pi-board [repo]            Board für ein git-Repo öffnen (Standard: aktuelles Verzeichnis)
-  pi-board --demo            Board mit simulierten Runs (ohne pi, ohne Tokens)
-  pi-board check <datei…>    Workflow-Dateien prüfen
-  pi-board init [repo]       Beispiel-Workflows nach .board/workflows/ kopieren, Vorlage .board/check.sh anlegen
+Usage:
+  pi-board [repo]            open the board for a git repo (default: current directory)
+  pi-board --demo            board with simulated runs (no pi, no tokens)
+  pi-board check <file…>     validate workflow files
+  pi-board init [repo]       copy example workflows to .board/workflows/, create template .board/check.sh
 
-Optionen:
-  --pi <kommando>            pi-Kommando (Standard: pi, oder PI_BOARD_PI)
-  -h, --help                 diese Hilfe
+Options:
+  --pi <command>             pi command (default: pi, or PI_BOARD_PI)
+  -h, --help                 this help
 `;
 
 function check(files: string[]): number {
   if (files.length === 0) {
-    console.error("Bitte mindestens eine Workflow-Datei angeben.");
+    console.error("Please specify at least one workflow file.");
     return 2;
   }
   let failed = false;
@@ -35,9 +35,9 @@ function check(files: string[]): number {
     const { workflow, diagnostics } = loadWorkflowFile(file);
     const errors = diagnostics.filter((d) => d.level === "error");
     const status = errors.length > 0 ? "✗" : "✓";
-    const summary = workflow ? `${workflow.name}, ${workflow.nodes.size} Knoten, ${workflow.edges.length} Kanten` : "nicht lesbar";
+    const summary = workflow ? `${workflow.name}, ${workflow.nodes.size} nodes, ${workflow.edges.length} edges` : "unreadable";
     console.log(`${status} ${file} (${summary})`);
-    for (const d of diagnostics) console.log(`  ${d.level === "error" ? "Fehler" : "Warnung"}${d.line ? ` Z.${d.line}` : ""}: ${d.message}`);
+    for (const d of diagnostics) console.log(`  ${d.level === "error" ? "error" : "warning"}${d.line ? ` line ${d.line}` : ""}: ${d.message}`);
     if (errors.length > 0) failed = true;
   }
   return failed ? 1 : 0;
@@ -47,7 +47,7 @@ async function init(repoArg: string | undefined): Promise<number> {
   const repo = await repoRoot(resolve(repoArg ?? process.cwd()));
   const target = join(repo, ".board", "workflows");
   mkdirSync(target, { recursive: true });
-  // rekursiv, damit Prompt-Dateien (prompts/…) mitkommen; vorhandene Dateien bleiben unangetastet
+  // recursive so prompt files (prompts/…) come along; existing files are left untouched
   const copyTree = (src: string, dest: string) => {
     for (const entry of readdirSync(src, { withFileTypes: true })) {
       const from = join(src, entry.name);
@@ -56,25 +56,25 @@ async function init(repoArg: string | undefined): Promise<number> {
         mkdirSync(to, { recursive: true });
         copyTree(from, to);
       } else if (existsSync(to)) {
-        console.log(`  übersprungen (existiert): ${to}`);
+        console.log(`  skipped (exists): ${to}`);
       } else {
         copyFileSync(from, to);
-        console.log(`  angelegt: ${to}`);
+        console.log(`  created: ${to}`);
       }
     }
   };
   copyTree(BUNDLED_WORKFLOWS, target);
 
-  // Vorlage für die Checks; eine vorhandene check.sh bleibt unangetastet
+  // template for the checks; an existing check.sh is left untouched
   const checkFile = join(repo, ".board", "check.sh");
   if (existsSync(checkFile)) {
-    console.log(`  übersprungen (existiert): ${checkFile}`);
+    console.log(`  skipped (exists): ${checkFile}`);
   } else {
     const stack = detectStack(repo);
     writeFileSync(checkFile, checkTemplate(stack), { mode: 0o755 });
-    console.log(`  angelegt: ${checkFile} (Vorlage für ${stack === "unknown" ? "unbekannten Stack" : stack})`);
+    console.log(`  created: ${checkFile} (template for ${stack === "unknown" ? "unknown stack" : stack})`);
   }
-  console.log("Checks: .board/check.sh prüfen, anpassen und committen. Ohne die Datei schlagen die Checks fehl (Ausnahme: npm test bei package.json).");
+  console.log("Checks: review, adapt and commit .board/check.sh. Without the file the checks fail (exception: npm test when package.json exists).");
   return 0;
 }
 
@@ -124,13 +124,13 @@ async function main(): Promise<number> {
   try {
     repo = await repoRoot(resolve(args[0] ?? process.cwd()));
   } catch {
-    console.error(`Kein git-Repo: ${resolve(args[0] ?? process.cwd())}\nTipp: git init && git commit --allow-empty -m init, oder pi-board --demo`);
+    console.error(`Not a git repo: ${resolve(args[0] ?? process.cwd())}\nTip: git init && git commit --allow-empty -m init, or pi-board --demo`);
     return 1;
   }
   const manager = new RunManager({ repo, ...(piCommand ? { piCommand } : {}) });
   try {
     const tookOver = manager.lock();
-    if (tookOver) console.error(`Hinweis: verwaiste Sperre von PID ${tookOver.pid} übernommen.`);
+    if (tookOver) console.error(`Note: took over orphaned lock from PID ${tookOver.pid}.`);
   } catch (err) {
     if (err instanceof LockError) {
       console.error(err.message);
@@ -138,7 +138,7 @@ async function main(): Promise<number> {
     }
     throw err;
   }
-  // Sperre auch bei unerwartetem Ende freigeben (Absturz, process.exit)
+  // release the lock on unexpected exit too (crash, process.exit)
   process.on("exit", () => manager.unlock());
   manager.loadPersisted();
   await runTui(manager, false);

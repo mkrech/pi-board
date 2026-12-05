@@ -17,14 +17,14 @@ function boardDir(): string {
   return join(d, ".board");
 }
 
-/** PID eines Prozesses, der garantiert nicht mehr läuft */
+/** PID of a process that is guaranteed to have exited */
 function deadPid(): number {
   const r = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" });
   return Number(r.stdout);
 }
 
-describe("Sperre pro Repo", () => {
-  it("setzt und gibt die Sperre frei", () => {
+describe("lock per repo", () => {
+  it("acquires and releases the lock", () => {
     const dir = boardDir();
     const { release, tookOver } = acquireLock(dir);
     assert.equal(tookOver, undefined);
@@ -35,7 +35,7 @@ describe("Sperre pro Repo", () => {
     assert.ok(!existsSync(lockPath(dir)));
   });
 
-  it("verweigert eine zweite Sperre, solange der Halter lebt", () => {
+  it("refuses a second lock while the holder is alive", () => {
     const dir = boardDir();
     const first = acquireLock(dir);
     assert.throws(() => acquireLock(dir), (err: unknown) => {
@@ -46,7 +46,7 @@ describe("Sperre pro Repo", () => {
     first.release();
   });
 
-  it("übernimmt eine verwaiste Sperre", () => {
+  it("takes over an orphaned lock", () => {
     const dir = boardDir();
     acquireLock(dir).release();
     const stale = { pid: deadPid(), host: hostname(), startedAt: 1 };
@@ -57,27 +57,27 @@ describe("Sperre pro Repo", () => {
     release();
   });
 
-  it("übernimmt eine kaputte Sperrdatei", () => {
+  it("takes over a broken lock file", () => {
     const dir = boardDir();
     acquireLock(dir).release();
-    writeFileSync(lockPath(dir), "kein json");
+    writeFileSync(lockPath(dir), "not json");
     const { release } = acquireLock(dir);
     assert.equal(readLock(lockPath(dir))?.pid, process.pid);
     release();
   });
 
-  it("respektiert eine Sperre von einem anderen Rechner", () => {
+  it("respects a lock from another host", () => {
     const dir = boardDir();
     acquireLock(dir).release();
-    writeFileSync(lockPath(dir), JSON.stringify({ pid: deadPid(), host: "anderer-rechner", startedAt: 1 }));
-    assert.throws(() => acquireLock(dir), /anderer-rechner/);
+    writeFileSync(lockPath(dir), JSON.stringify({ pid: deadPid(), host: "other-host", startedAt: 1 }));
+    assert.throws(() => acquireLock(dir), /other-host/);
   });
 
-  it("gibt beim Freigeben keine fremde Sperre frei", () => {
+  it("does not release a foreign lock", () => {
     const dir = boardDir();
     const { release } = acquireLock(dir);
-    writeFileSync(lockPath(dir), JSON.stringify({ pid: 1, host: "fremd", startedAt: 1 }));
+    writeFileSync(lockPath(dir), JSON.stringify({ pid: 1, host: "foreign", startedAt: 1 }));
     release();
-    assert.equal(readLock(lockPath(dir))?.host, "fremd");
+    assert.equal(readLock(lockPath(dir))?.host, "foreign");
   });
 });

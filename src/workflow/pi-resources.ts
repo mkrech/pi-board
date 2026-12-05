@@ -1,12 +1,12 @@
-// Welche pi-Ressourcen (Extensions, Skills, MCP) ein LLM-Knoten bekommt. pi-board-eigene Attribute,
-// kein Fabro-Standard:
+// Which pi resources (extensions, skills, MCP) an LLM node gets. pi-board's own attributes,
+// not a Fabro standard:
 //
-//   pi.extensions = "all" | "none" | "<pfad>, builtin:<name>, …"
-//   pi.skills     = "all" | "none" | "<pfad>, …"
+//   pi.extensions = "all" | "none" | "<path>, builtin:<name>, …"
+//   pi.skills     = "all" | "none" | "<path>, …"
 //   pi.mcp        = true | false
 //
-// Reihenfolge: Knoten-Attribut, dann Graph-Attribut, sonst "all" bzw. true (pi-Standard).
-// Listen ersetzen die automatische Suche: nur die genannten Einträge werden geladen.
+// Precedence: node attribute, then graph attribute, otherwise "all" or true (pi default).
+// Lists replace the automatic discovery: only the listed entries are loaded.
 
 import type { Attrs } from "../dot/parse.ts";
 import { bool, str } from "./model.ts";
@@ -38,7 +38,7 @@ export function resolvePiResources(node: Attrs, graph: Attrs): PiResources {
   };
 }
 
-/** pi-Kommandozeilenargumente für eine Auswahl */
+/** pi command-line arguments for a selection */
 export function piResourceArgs(r: PiResources): string[] {
   const args: string[] = [];
   if (r.extensions !== "all") {
@@ -53,8 +53,8 @@ export function piResourceArgs(r: PiResources): string[] {
   return args;
 }
 
-/** Kurzform für Log und Detailansicht, leer bei pi-Standard */
+/** Short form for log and detail view, empty for the pi default */
 export function describePiResources(r: PiResources): string {
-  const part = (label: string, s: ResourceSelection) => (s === "all" ? "" : `${label}: ${s === "none" ? "keine" : s.join(", ")}`);
-  return [part("Extensions", r.extensions), part("Skills", r.skills), r.mcp ? "" : "ohne MCP"].filter(Boolean).join(" · ");
+  const part = (label: string, s: ResourceSelection) => (s === "all" ? "" : `${label}: ${s === "none" ? "none" : s.join(", ")}`);
+  return [part("Extensions", r.extensions), part("Skills", r.skills), r.mcp ? "" : "no MCP"].filter(Boolean).join(" · ");
 }

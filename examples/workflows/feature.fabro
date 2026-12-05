@@ -1,8 +1,8 @@
-// Feature: planen, Plan freigeben, umsetzen, Checks mit Fix-Schleife, Review.
-// Nach dem Exit steht der Run in der Merge-Spalte; gemergt wird auf dem Board mit [m].
+// Feature: plan, approve the plan, implement, checks with fix loop, review.
+// After exit the run is in the Merge column; it is merged on the board with [m].
 //
-// Modelle: ohne model_stylesheet nimmt pi sein Standardmodell. Für Kiro (Extension pi-provider-kiro)
-// diese Zeile in graph [...] übernehmen:
+// Models: without a model_stylesheet pi uses its default model. For Kiro (extension pi-provider-kiro)
+// add this line to graph [...]:
 //   model_stylesheet="* { model: kiro/claude-sonnet-5-5; reasoning_effort: medium; } .implementation { reasoning_effort: high; }"
 
 digraph Feature {
@@ -11,21 +11,21 @@ digraph Feature {
     start [shape=Mdiamond, label="Start"]
     exit  [shape=Msquare, label="Exit"]
 
-    plan [label="Plan", shape=tab, phase="plan", prompt="Erstelle einen knappen, nummerierten Umsetzungsplan für: {{ goal }}\nNoch nichts bauen. Nenne am Ende offene Fragen, falls es welche gibt."]
+    plan [label="Plan", shape=tab, phase="plan", prompt="Create a concise, numbered implementation plan for: {{ goal }}\nDo not build anything yet. At the end, list any open questions."]
 
-    approve [label="Plan annehmen?", shape=hexagon]
+    approve [label="Accept plan?", shape=hexagon]
 
     subgraph cluster_impl {
         label = "Implementation"
         node [thread_id="impl", fidelity="full"]
 
-        implement [label="Implement", prompt="Setze den Plan um. Beachte die Notizen vom Gate. Schreibe oder ergänze Tests für das neue Verhalten und führe sie aus."]
-        fix       [label="Fix", prompt="Die Checks schlagen fehl. Finde die Ursache in der Ausgabe oben und behebe sie. Ändere Tests nur, wenn sie nachweislich falsch sind."]
+        implement [label="Implement", prompt="Implement the plan. Follow the notes from the gate. Write or extend tests for the new behavior and run them."]
+        fix       [label="Fix", prompt="The checks are failing. Find the cause in the output above and fix it. Only change tests if they are provably wrong."]
     }
 
     checks [label="Checks", timeout="15m", script="@scripts/check.sh"]
 
-    review [label="Review", output_schema="routing", prompt="Prüfe die Änderungen dieses Branches gegen den Plan (git diff \"$PI_BOARD_BASE_BRANCH\"...HEAD). Achte auf Fehler, fehlende Tests und unnötige Komplexität. Ändere selbst nichts.\nWähle das Label Approve, wenn es gemergt werden kann, sonst Changes und nenne die nötigen Änderungen in context_updates.review_notes."]
+    review [label="Review", output_schema="routing", prompt="Review this branch's changes against the plan (git diff \"$PI_BOARD_BASE_BRANCH\"...HEAD). Look for bugs, missing tests and unnecessary complexity. Do not change anything yourself.\nChoose the label Approve if it can be merged, otherwise Changes and name the required changes in context_updates.review_notes."]
 
     start -> plan -> approve
     approve -> implement [label="[A] Accept"]

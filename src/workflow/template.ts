@@ -1,6 +1,6 @@
-// Platzhalter in goal, prompt, script und model_stylesheet.
-// Unterstützt wird die Fabro-Teilmenge {{ goal }}, {{ inputs.NAME }}, {{ vars.NAME }}.
-// Kein vollständiges MiniJinja: Filter, Schleifen und Bedingungen gibt es nicht.
+// Placeholders in goal, prompt, script and model_stylesheet.
+// Supports the Fabro subset {{ goal }}, {{ inputs.NAME }}, {{ vars.NAME }}.
+// Not a full MiniJinja: there are no filters, loops or conditions.
 
 export interface TemplateScope {
   goal?: string;
@@ -13,7 +13,7 @@ const PLACEHOLDER_RE = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_\
 export class TemplateError extends Error {
   readonly missing: string[];
   constructor(missing: string[]) {
-    super(`Nicht gebundene Variablen: ${missing.join(", ")}`);
+    super(`Unbound variables: ${missing.join(", ")}`);
     this.name = "TemplateError";
     this.missing = missing;
   }
@@ -28,7 +28,7 @@ function lookup(name: string, scope: TemplateScope): string | undefined {
   return undefined;
 }
 
-/** Namen aller Platzhalter in einem Text */
+/** Names of all placeholders in a text */
 export function placeholders(text: string): string[] {
   return [...text.matchAll(PLACEHOLDER_RE)].map((m) => m[1]!);
 }
@@ -47,12 +47,12 @@ export function render(text: string, scope: TemplateScope, quote?: (value: strin
   return out;
 }
 
-/** Quoting für sh: ein Argument in einfachen Anführungszeichen */
+/** Quoting for sh: one argument in single quotes */
 export function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
-/** Python-String-Literal (JSON-Strings sind gültige Python-Literale) */
+/** Python string literal (JSON strings are valid Python literals) */
 export function pythonQuote(value: string): string {
   return JSON.stringify(value);
 }

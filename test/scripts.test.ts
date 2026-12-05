@@ -1,4 +1,4 @@
-// Mitgelieferte Shell-Skripte (examples/workflows/scripts) und script="@datei" im Loader.
+// Bundled shell scripts (examples/workflows/scripts) and script="@file" in the loader.
 
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -30,39 +30,39 @@ async function run(script: string, cwd: string, env: Record<string, string> = {}
   return runShell({ cwd, script: text, language: "shell", env, signal: new AbortController().signal, onOutput: () => {} });
 }
 
-/** check.sh, die ohne Tests rot ist, außer PI_BOARD_ALLOW_NO_TESTS=1 */
-const STRICT = 'if [ "$PI_BOARD_ALLOW_NO_TESTS" = 1 ]; then echo erlaubt; exit 0; fi; echo "keine Tests"; exit 1\n';
+/** check.sh that is red without tests, unless PI_BOARD_ALLOW_NO_TESTS=1 */
+const STRICT = 'if [ "$PI_BOARD_ALLOW_NO_TESTS" = 1 ]; then echo allowed; exit 0; fi; echo "no tests"; exit 1\n';
 
 describe("scripts/check.sh", () => {
-  it("ruft .board/check.sh auf und übernimmt deren Exit-Code", async () => {
-    assert.equal((await run("check.sh", dir({ ".board/check.sh": "echo gut\n" }))).exitCode, 0);
+  it("calls .board/check.sh and passes on its exit code", async () => {
+    assert.equal((await run("check.sh", dir({ ".board/check.sh": "echo good\n" }))).exitCode, 0);
     assert.equal((await run("check.sh", dir({ ".board/check.sh": "exit 3\n" }))).exitCode, 3);
   });
 
-  it("ist rot ohne Check und ohne package.json, mit FAIL-Zeile", async () => {
+  it("is red without a check and without package.json, with a FAIL line", async () => {
     const r = await run("check.sh", dir());
     assert.equal(r.exitCode, 1);
-    assert.match(r.output, /^FAIL: Kein Check konfiguriert/m);
+    assert.match(r.output, /^FAIL: No check configured/m);
   });
 
-  it("setzt PI_BOARD_ALLOW_NO_TESTS nicht (verify verlangt Tests)", async () => {
+  it("does not set PI_BOARD_ALLOW_NO_TESTS (verify requires tests)", async () => {
     assert.equal((await run("check.sh", dir({ ".board/check.sh": STRICT }))).exitCode, 1);
   });
 });
 
-describe("script=\"@datei\" im Loader", () => {
-  it("lädt das Skript relativ zur Workflow-Datei", () => {
+describe("script=\"@file\" in the loader", () => {
+  it("loads the script relative to the workflow file", () => {
     const { workflow, diagnostics } = loadWorkflowFile(join(BUNDLED_WORKFLOWS, "quick.fabro"));
     assert.deepEqual(diagnostics, []);
     assert.equal(str(workflow!.nodes.get("checks")!.attrs, "script"), readFileSync(join(BUNDLED_WORKFLOWS, "scripts", "check.sh"), "utf8"));
   });
 
-  it("meldet eine fehlende Skript-Datei als Fehler", () => {
+  it("reports a missing script file as an error", () => {
     const d = dir();
     const { diagnostics } = loadWorkflowSource(
-      `digraph X { start [shape=Mdiamond] exit [shape=Msquare] c [shape=parallelogram, script="@scripts/fehlt.sh"] start -> c -> exit }`,
+      `digraph X { start [shape=Mdiamond] exit [shape=Msquare] c [shape=parallelogram, script="@scripts/missing.sh"] start -> c -> exit }`,
       join(d, "x.fabro"),
     );
-    assert.ok(diagnostics.some((x) => x.level === "error" && /"c": Datei @scripts\/fehlt\.sh nicht gefunden/.test(x.message)));
+    assert.ok(diagnostics.some((x) => x.level === "error" && /"c": file @scripts\/missing\.sh not found/.test(x.message)));
   });
 });

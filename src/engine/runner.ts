@@ -1,6 +1,6 @@
-// Führt einen Workflow-Graph aus: ein Knoten nach dem anderen, Kantenauswahl wie bei Fabro.
-// Die eigentliche Arbeit machen die Executors (pi über RPC, Shell, git); der Runner kümmert sich
-// um Reihenfolge, Kontext, Besuchszähler, Retries, Human-Gates und Abbruch.
+// Executes a workflow graph: one node after another, edge selection as in Fabro.
+// The executors do the actual work (pi over RPC, shell, git); the runner takes care of
+// ordering, context, visit counters, retries, human gates and cancellation.
 
 import { randomUUID } from "node:crypto";
 import { buildGate, matchOption } from "../workflow/human.ts";
@@ -29,26 +29,26 @@ export interface RunnerOptions {
   onChange?: (state: RunState) => void;
   onLog?: (entry: LogEntry) => void;
   vars?: Record<string, string>;
-  /** Uhr (für Tests); Standard Date.now */
+  /** Clock (for tests); default Date.now */
   now?: () => number;
-  /** Prüfintervall für budget_steer in ms (für Tests); Standard 5000 */
+  /** Check interval for budget_steer in ms (for tests); default 5000 */
   budgetTickMs?: number;
 }
 
 const RETRY_PRESETS: Record<string, number> = { none: 1, standard: 5, aggressive: 5, linear: 3, patient: 3 };
 const MAX_CONTEXT_OUTPUT = 20_000;
 
-/** reine Laufzeit eines Runs (auch für die Anzeige, ohne Runner) */
+/** Net runtime of a run (also for display, without a runner) */
 export function elapsedOf(state: RunState, now: number): number {
   return (state.activeMs ?? 0) + (state.activeSince !== undefined && state.finishedAt === undefined ? Math.max(0, now - state.activeSince) : 0);
 }
 
-/** Restbudget in ms, undefined ohne Budget */
+/** Remaining budget in ms, undefined without a budget */
 export function remainingOf(state: RunState, now: number): number | undefined {
   return state.budgetMs === undefined ? undefined : Math.max(0, state.budgetMs - elapsedOf(state, now));
 }
 
-/** Erste Zeile der Form "FAIL: …", "ERROR: …" oder "Fehler: …" ohne das Präfix, höchstens 200 Zeichen */
+/** First line of the form "FAIL: …", "ERROR: …" or "Fehler: …" without the prefix, at most 200 characters */
 export function failLine(output: string): string | undefined {
   for (const line of output.split("\n")) {
     const m = /^\s*(?:FAIL|ERROR|Fehler):\s*(\S.*)$/.exec(line);
@@ -59,7 +59,7 @@ export function failLine(output: string): string | undefined {
 
 class CancelledError extends Error {
   constructor() {
-    super("Run abgebrochen");
+    super("Run cancelled");
     this.name = "CancelledError";
   }
 }
@@ -112,16 +112,16 @@ export class WorkflowRunner {
     this.state = state;
     this.executors = executors;
     this.options = options;
-    // Ein unterbrochener oder abgebrochener Run mit aktuellem Knoten wird fortgesetzt
+    // An interrupted or cancelled run with a current node is resumed
     this.resuming = (state.status === "interrupted" || state.status === "cancelled") && state.currentNode !== undefined;
   }
 
-  /** Läuft dieser Runner als Fortsetzung eines unterbrochenen Runs? */
+  /** Is this runner resuming an interrupted run? */
   readonly resuming: boolean;
 
-  // ---------------------------------------------------------------- Steuerung von außen
+  // ---------------------------------------------------------------- External control
 
-  /** Antwort auf die offene Frage (Human-Gate oder Extension-Dialog) */
+  /** Answer to the open question (human gate or extension dialog) */
   answer(questionId: string, answer: QuestionAnswer): boolean {
     if (!this.state.pending || this.state.pending.id !== questionId || !this.pendingAnswer) return false;
     const d = this.pendingAnswer;
@@ -148,29 +148,29 @@ export class WorkflowRunner {
     return this.activeSession !== undefined;
   }
 
-  /** Weicher Stopp: die laufende Version noch abschließen, danach enden (Bedingung internal.stop_requested) */
+  /** Soft stop: finish the current version, then end (condition internal.stop_requested) */
   requestStop(): void {
     if (this.state.stopRequested) return;
     this.state.stopRequested = true;
     this.updateBudgetContext();
-    this.log({ kind: "info", text: "Stopp angefordert: nach der laufenden Version ist Schluss" });
+    this.log({ kind: "info", text: "Stop requested: ending after the current version" });
     if (bool(this.workflow.attrs, "budget_steer") && this.activeSession) {
-      void this.activeSession.steer("Stopp angefordert: schließe die laufende Version sauber ab und beginne nichts Neues.").catch(() => {});
+      void this.activeSession.steer("Stop requested: finish the current version cleanly and do not start anything new.").catch(() => {});
     }
     this.changed();
   }
 
-  /** Zeitbudget setzen oder ändern; undefined entfernt das Budget */
+  /** Set or change the time budget; undefined removes the budget */
   setBudget(ms: number | undefined): void {
     if (ms === undefined) delete this.state.budgetMs;
     else this.state.budgetMs = ms;
     this.budgetSteered = false;
     this.updateBudgetContext();
-    this.log({ kind: "info", text: ms === undefined ? "Zeitbudget entfernt" : `Zeitbudget auf ${Math.round(ms / 60_000)} Min gesetzt` });
+    this.log({ kind: "info", text: ms === undefined ? "Time budget removed" : `Time budget set to ${Math.round(ms / 60_000)} min` });
     this.changed();
   }
 
-  /** reine Laufzeit in ms (ohne Pausen zwischen Unterbrechung und Fortsetzen) */
+  /** Net runtime in ms (excluding pauses between interruption and resume) */
   elapsedMs(): number {
     return elapsedOf(this.state, this.now());
   }
@@ -187,29 +187,29 @@ export class WorkflowRunner {
     await this.activeSession?.abort().catch(() => {});
   }
 
-  // ---------------------------------------------------------------- Ablauf
+  // ---------------------------------------------------------------- Execution
 
   async run(): Promise<RunState> {
     try {
       this.prepare();
       let currentId = this.state.currentNode ?? startNode(this.workflow)?.id;
-      if (!currentId) throw new Error("Workflow hat keinen Start-Knoten");
+      if (!currentId) throw new Error("Workflow has no start node");
       if (this.resuming) {
-        if (!this.workflow.nodes.has(currentId)) throw new Error(`Fortsetzen nicht möglich: Knoten "${currentId}" gibt es im Workflow nicht mehr`);
+        if (!this.workflow.nodes.has(currentId)) throw new Error(`Cannot resume: node "${currentId}" no longer exists in the workflow`);
         this.prepareResume(currentId);
       }
 
       while (true) {
         if (this.cancelled) throw new CancelledError();
         const node = this.workflow.nodes.get(currentId);
-        if (!node) throw new Error(`Knoten "${currentId}" existiert nicht`);
+        if (!node) throw new Error(`Node "${currentId}" does not exist`);
 
         if (node.type === "exit") {
           const unmet = this.unmetGoalGate();
           if (unmet) {
             const target = retryTarget(this.workflow, unmet);
-            if (!target) throw new Error(`Goal-Gate "${unmet}" nicht erfüllt`);
-            this.log({ kind: "info", text: `Goal-Gate ${unmet} nicht erfüllt, weiter bei ${target}` });
+            if (!target) throw new Error(`Goal gate "${unmet}" not met`);
+            this.log({ kind: "info", text: `Goal gate ${unmet} not met, continuing at ${target}` });
             currentId = target;
             this.incoming = undefined;
             continue;
@@ -247,8 +247,8 @@ export class WorkflowRunner {
 
         if (!selection.next) {
           const why = selection.status === "failed"
-            ? `"${node.id}" fehlgeschlagen${result.outcome.failureReason ? `: ${result.outcome.failureReason}` : ""} (${selection.reason})`
-            : `Keine passende Kante von "${node.id}" (${selection.reason})`;
+            ? `"${node.id}" failed${result.outcome.failureReason ? `: ${result.outcome.failureReason}` : ""} (${selection.reason})`
+            : `No matching edge from "${node.id}" (${selection.reason})`;
           throw new Error(why);
         }
         this.incoming = selection.edge;
@@ -300,8 +300,8 @@ export class WorkflowRunner {
   }
 
   /**
-   * Vorbereitung beim Fortsetzen: Der unterbrochene Knoten wird neu ausgeführt, sein Besuch zählt
-   * nicht doppelt. Die eingehende Kante (für fidelity/thread_id) wird aus dem Verlauf rekonstruiert.
+   * Preparation for resuming: the interrupted node is executed again, its visit does not count
+   * twice. The incoming edge (for fidelity/thread_id) is reconstructed from the history.
    */
   private prepareResume(nodeId: string): void {
     const visits = this.state.visits[nodeId] ?? 0;
@@ -309,8 +309,8 @@ export class WorkflowRunner {
     const previous = [...this.state.history].reverse().find((s) => s.next === nodeId);
     if (previous) this.incoming = outgoing(this.workflow, previous.nodeId).find((e) => e.to === nodeId);
 
-    // Zeigt ein Thread auf die abgebrochene Stage, auf die Stage davor zurücksetzen: der Delta-Block
-    // wiederholt dann, was seitdem passiert ist (pi verliert eine abgebrochene Nachricht evtl.)
+    // If a thread points at the cancelled stage, reset it to the stage before: the delta block
+    // then repeats what has happened since (pi may lose a cancelled message)
     const lastIndex = this.state.history.length - 1;
     for (const [key, info] of Object.entries(this.state.threads ?? {})) {
       if (info.lastIndex !== lastIndex) continue;
@@ -324,10 +324,10 @@ export class WorkflowRunner {
       }
       info.lastIndex = before;
     }
-    this.log({ kind: "info", text: `⟲ fortgesetzt bei ${nodeId}` });
+    this.log({ kind: "info", text: `⟲ resumed at ${nodeId}` });
   }
 
-  /** Thread eines Knotens ohne Kanten-Overrides (für den Verlauf) */
+  /** Thread of a node without edge overrides (for the history) */
   private threadKeyOf(node: WorkflowNode): string | undefined {
     if (node.type !== "agent") return undefined;
     const fidelity = str(node.attrs, "fidelity") ?? str(this.workflow.attrs, "default_fidelity") ?? "compact";
@@ -347,8 +347,8 @@ export class WorkflowRunner {
     const visits = (this.state.visits[node.id] ?? 0) + 1;
     const limit = int(node.attrs, "max_visits") ?? int(this.workflow.attrs, "max_node_visits") ?? 0;
     if (limit > 0 && visits > limit) {
-      const source = int(node.attrs, "max_visits") !== undefined ? "Knoten" : "Graph";
-      throw new Error(`Knoten "${node.id}" ${visits - 1}× besucht (${source}-Limit ${limit}); der Run steckt in einer Schleife`);
+      const source = int(node.attrs, "max_visits") !== undefined ? "node" : "graph";
+      throw new Error(`Node "${node.id}" visited ${visits - 1}× (${source} limit ${limit}); the run is stuck in a loop`);
     }
     this.state.visits[node.id] = visits;
     this.state.currentNode = node.id;
@@ -359,7 +359,7 @@ export class WorkflowRunner {
     this.state.context.current_node = node.id;
     this.state.context["internal.node_visit_count"] = visits;
     this.updateBudgetContext();
-    // Verify-Phase: explizit per phase="verify", ohne Angabe ab dem ersten Command-Knoten
+    // Verify phase: explicitly via phase="verify", otherwise from the first command node
     if (this.state.currentPhase ? this.state.currentPhase === "verify" : node.type === "command") this.state.verifyStarted = true;
   }
 
@@ -393,7 +393,7 @@ export class WorkflowRunner {
     delete this.state.pending;
   }
 
-  /** Budget-, Versions- und Stopp-Werte im Kontext aktualisieren (für Bedingungen) */
+  /** Update budget, version and stop values in the context (for conditions) */
   private updateBudgetContext(): void {
     const ctx = this.state.context;
     const elapsed = this.elapsedMs();
@@ -410,23 +410,23 @@ export class WorkflowRunner {
     ctx["internal.version_count"] = this.state.versions?.length ?? 0;
   }
 
-  /** budget_steer: einmal Bescheid geben, wenn das Budget während einer LLM-Stage abläuft */
+  /** budget_steer: notify once when the budget runs out during an LLM stage */
   private budgetTick(): void {
     this.updateBudgetContext();
     if (this.budgetSteered || !this.activeSession) return;
     if (remainingOf(this.state, this.now()) !== 0) return;
     this.budgetSteered = true;
-    this.log({ kind: "info", text: "Zeitbudget aufgebraucht, Hinweis an den Agenten" });
-    void this.activeSession.steer("Das Zeitbudget ist aufgebraucht. Schließe die laufende Arbeit sauber und lauffähig ab, beginne nichts Neues.").catch(() => {});
+    this.log({ kind: "info", text: "Time budget used up, notifying the agent" });
+    void this.activeSession.steer("The time budget is used up. Finish the current work cleanly in a runnable state and do not start anything new.").catch(() => {});
   }
 
   /**
-   * Version veröffentlichen (Knoten mit version=true nach Erfolg): Änderungen committen und
-   * HEAD als run/<id>/v<n> taggen. Ohne Änderung seit der letzten Version entsteht kein Tag.
+   * Publish a version (node with version=true after success): commit changes and
+   * tag HEAD as run/<id>/v<n>. No tag is created if nothing changed since the last version.
    */
   private async publishVersion(node: WorkflowNode, stage: StageRecord): Promise<void> {
     if (!this.executors.tag || !this.executors.head) {
-      this.log({ kind: "info", text: `${node.id}: Versionen werden ohne git nicht getaggt` });
+      this.log({ kind: "info", text: `${node.id}: versions are not tagged without git` });
       return;
     }
     const versions = (this.state.versions ??= []);
@@ -436,7 +436,7 @@ export class WorkflowRunner {
       const head = await this.executors.head(this.state.worktree);
       const last = versions.at(-1);
       if (last && last.commit === head) {
-        this.log({ kind: "info", text: `Keine Änderung seit v${last.n}, keine neue Version` });
+        this.log({ kind: "info", text: `No change since v${last.n}, no new version` });
         return;
       }
       const tag = `run/${this.state.id}/v${n}`;
@@ -444,9 +444,9 @@ export class WorkflowRunner {
       versions.push({ n, tag, commit, nodeId: node.id, at: this.now(), elapsedMs: this.elapsedMs() });
       this.state.context.version = n;
       stage.summary = stage.summary ? `${stage.summary} · v${n}` : `v${n}`;
-      this.log({ kind: "info", text: `★ Version v${n} veröffentlicht (${tag}, ${commit.slice(0, 7)})` });
+      this.log({ kind: "info", text: `★ Version v${n} published (${tag}, ${commit.slice(0, 7)})` });
     } catch (err) {
-      this.log({ kind: "error", text: `Version v${n} konnte nicht getaggt werden: ${(err as Error).message}` });
+      this.log({ kind: "error", text: `Version v${n} could not be tagged: ${(err as Error).message}` });
     }
   }
 
@@ -477,7 +477,7 @@ export class WorkflowRunner {
     return Math.max(0, retries) + 1;
   }
 
-  /** Wiederholt einen Knoten nur bei Ausführungsfehlern (Prozess abgestürzt usw.), nicht bei outcome=failed */
+  /** Retries a node only on execution errors (process crashed etc.), not on outcome=failed */
   private async executeWithRetries(node: WorkflowNode, stage: StageRecord): Promise<NodeResult> {
     const attempts = this.maxAttempts(node);
     let lastError: Error | undefined;
@@ -494,7 +494,7 @@ export class WorkflowRunner {
     }
     const status: Outcome = bool(node.attrs, "allow_partial") ? "partially_succeeded" : "failed";
     stage.error = lastError?.message;
-    return { outcome: { status, failureReason: lastError?.message ?? "unbekannter Fehler" }, summary: "Fehler" };
+    return { outcome: { status, failureReason: lastError?.message ?? "unknown error" }, summary: "error" };
   }
 
   private async executeNode(node: WorkflowNode, stage: StageRecord): Promise<NodeResult> {
@@ -502,7 +502,7 @@ export class WorkflowRunner {
       case "start":
         return { outcome: { status: "succeeded" } };
       case "conditional": {
-        // Fabro-Lesart: Bedingungen am Diamanten sehen das Ergebnis der vorigen Stage.
+        // Fabro interpretation: conditions on the diamond see the outcome of the previous stage.
         const prev = this.state.context.outcome;
         const preferred = this.state.context.preferred_label;
         return {
@@ -520,7 +520,7 @@ export class WorkflowRunner {
       case "prompt":
         return this.executeLlm(node, stage);
       default:
-        throw new Error(`Knotentyp "${node.type}" wird nicht unterstützt`);
+        throw new Error(`Node type "${node.type}" is not supported`);
     }
   }
 
@@ -552,7 +552,7 @@ export class WorkflowRunner {
       return { outcome: { status: "failed", failureReason: "Timeout" }, summary: "Timeout", context };
     }
     if (result.exitCode !== 0) {
-      // Eine Zeile "FAIL: …" (oder "ERROR:", "Fehler:") in der Ausgabe sagt mehr als der Exit-Code
+      // A line "FAIL: …" (or "ERROR:", "Fehler:") in the output says more than the exit code
       const failText = failLine(result.output);
       const reason = failText ? `exit ${result.exitCode}: ${failText}` : `exit ${result.exitCode}`;
       return { outcome: { status: "failed", failureReason: reason }, summary: failText ?? `exit ${result.exitCode}`, context };
@@ -560,7 +560,7 @@ export class WorkflowRunner {
     if (str(node.attrs, "output_schema") === "routing") {
       const { directive, error } = extractDirective(result.output);
       if (error || !directive) {
-        return { outcome: { status: "failed", failureReason: error ?? "keine Routing-Direktive in der Ausgabe" }, summary: "Routing fehlt", context };
+        return { outcome: { status: "failed", failureReason: error ?? "no routing directive in the output" }, summary: "routing missing", context };
       }
       Object.assign(context, directive.context_updates ?? {});
       return { outcome: this.outcomeFromDirective(directive), summary: "exit 0", context };
@@ -568,7 +568,7 @@ export class WorkflowRunner {
     return { outcome: { status: "succeeded" }, summary: "exit 0", context };
   }
 
-  // ---------------------------------------------------------------- Human-Gate
+  // ---------------------------------------------------------------- Human gate
 
   private async executeHuman(node: WorkflowNode, stage: StageRecord): Promise<NodeResult> {
     const gate = buildGate(this.workflow, node.id);
@@ -601,10 +601,10 @@ export class WorkflowRunner {
         ctx["human.gate.selected"] = "timeout";
         return { outcome: { status: "succeeded", suggestedNextIds: [fallback] }, summary: `Timeout → ${fallback}`, context: ctx };
       }
-      return { outcome: { status: "failed", failureReason: "Keine Antwort (Timeout)" }, summary: "Timeout", context: ctx };
+      return { outcome: { status: "failed", failureReason: "No answer (timeout)" }, summary: "Timeout", context: ctx };
     }
     if (answer.cancelled) {
-      return { outcome: { status: "failed", failureReason: "Gate abgebrochen" }, summary: "abgebrochen", context: ctx };
+      return { outcome: { status: "failed", failureReason: "Gate cancelled" }, summary: "cancelled", context: ctx };
     }
 
     const note = answer.text?.trim();
@@ -623,7 +623,7 @@ export class WorkflowRunner {
       }
       return {
         outcome: { status: "succeeded", preferredLabel: option.label },
-        summary: note && answer.value !== undefined ? `${option.label} – „${note}“` : option.label,
+        summary: note && answer.value !== undefined ? `${option.label} – "${note}"` : option.label,
         context: ctx,
       };
     }
@@ -631,9 +631,9 @@ export class WorkflowRunner {
       ctx["human.gate.selected"] = "freeform";
       ctx["human.gate.text"] = note;
       ctx[`${prefix}.answer`] = note;
-      return { outcome: { status: "succeeded", suggestedNextIds: [gate.freeformTo] }, summary: `„${note}“`, context: ctx };
+      return { outcome: { status: "succeeded", suggestedNextIds: [gate.freeformTo] }, summary: `"${note}"`, context: ctx };
     }
-    return { outcome: { status: "failed", failureReason: "Antwort passt zu keiner Option" }, summary: "ungültige Antwort", context: ctx };
+    return { outcome: { status: "failed", failureReason: "Answer matches no option" }, summary: "invalid answer", context: ctx };
   }
 
   private async ask(question: PendingQuestion, stage: StageRecord, timeoutMs?: number): Promise<QuestionAnswer | "timeout"> {
@@ -665,7 +665,7 @@ export class WorkflowRunner {
     }
   }
 
-  /** Dialoge von pi-Extensions (select/confirm/input/editor) landen als Frage auf dem Board */
+  /** Dialogs from pi extensions (select/confirm/input/editor) show up as a question on the board */
   private async handleUiRequest(nodeId: string, stage: StageRecord, request: UiRequest): Promise<UiResponse> {
     const question: PendingQuestion = {
       id: randomUUID(),
@@ -713,8 +713,8 @@ export class WorkflowRunner {
     const kind = node.type === "prompt" ? "prompt" : "agent";
     const fidelity = this.incoming?.fidelity ?? str(node.attrs, "fidelity") ?? str(this.workflow.attrs, "default_fidelity") ?? "compact";
     const threadId = this.incoming?.threadId ?? str(node.attrs, "thread_id") ?? str(this.workflow.attrs, "default_thread");
-    // fidelity=full setzt die Session fort; ohne thread_id ist das der gemeinsame Run-Thread.
-    // Prompt-Knoten laufen immer in einer eigenen Session ohne Tools.
+    // fidelity=full continues the session; without thread_id that is the shared run thread.
+    // Prompt nodes always run in a separate session without tools.
     const threadKey = kind === "agent" && fidelity === "full" ? (threadId ?? "__run__") : undefined;
     const modelInfo = this.resolveModel(node);
     const resources = resolvePiResources(node.attrs, this.workflow.attrs);
@@ -726,7 +726,7 @@ export class WorkflowRunner {
     const saved = threadKey ? this.state.threads?.[threadKey] : undefined;
     const stageIndex = this.state.history.indexOf(stage);
 
-    // Nach einem Neustart: gespeicherte Thread-Session wieder öffnen
+    // After a restart: reopen the saved thread session
     const resumeFile = !existing && saved?.sessionFile ? saved.sessionFile : undefined;
     const session = existing ?? (await this.executors.openSession({
       runId: this.state.id,
@@ -744,7 +744,7 @@ export class WorkflowRunner {
     }));
     const continued = existing !== undefined || (resumeFile !== undefined && session.resumed === true);
     if (resumeFile) {
-      this.log({ kind: "info", text: continued ? `Session von Thread ${threadKey} fortgesetzt` : `Session von Thread ${threadKey} nicht gefunden, neue Session mit Zusammenfassung` });
+      this.log({ kind: "info", text: continued ? `Session of thread ${threadKey} resumed` : `Session of thread ${threadKey} not found, new session with summary` });
     }
     if (threadKey && !existing) {
       this.threads.set(threadKey, session);
@@ -760,15 +760,15 @@ export class WorkflowRunner {
     const status = budgetStatus(this.state, this.elapsedMs(), usesVersions);
     const head: string[] = [];
     if (!continued) {
-      // neue Session; nach einer verlorenen Thread-Session wie bei Fabro mit ausführlicher Zusammenfassung
+      // new session; after a lost thread session, as in Fabro, with a detailed summary
       head.push(buildPreamble(this.state, resumeFile ? "summary:high" : fidelity));
     } else {
-      // alles seit der letzten Stage dieses Threads (auch über einen Neustart hinweg)
+      // everything since this thread's last stage (also across a restart)
       const delta = buildDelta(this.state, (saved?.lastIndex ?? stageIndex) + 1, stageIndex);
       if (delta) head.push(delta);
     }
     if (status) head.push(status);
-    promptText = `${head.length ? `${head.join("\n\n")}\n\n---\n\n` : ""}## Aufgabe: ${node.label}\n${promptText}`;
+    promptText = `${head.length ? `${head.join("\n\n")}\n\n---\n\n` : ""}## Task: ${node.label}\n${promptText}`;
     if (threadKey && this.state.threads?.[threadKey]) this.state.threads[threadKey]!.lastIndex = stageIndex;
     const wantsRouting = str(node.attrs, "output_schema") === "routing";
     if (wantsRouting) {
@@ -778,7 +778,7 @@ export class WorkflowRunner {
 
     this.activeSession = session;
     if (modelInfo.model) this.state.model = modelInfo.model;
-    // In einem Thread gelten die Ressourcen des Knotens, der die Session geöffnet hat
+    // In a thread, the resources of the node that opened the session apply
     const resourceText = existing ? "" : describePiResources(resources);
     this.log({
       kind: "info",
@@ -789,7 +789,7 @@ export class WorkflowRunner {
     const timer = timeoutMs
       ? setTimeout(() => {
           timedOut = true;
-          this.log({ kind: "error", text: `${node.id}: Timeout nach ${str(node.attrs, "timeout")}, pi wird abgebrochen` });
+          this.log({ kind: "error", text: `${node.id}: timeout after ${str(node.attrs, "timeout")}, cancelling pi` });
           void session.abort();
         }, timeoutMs)
       : undefined;
@@ -803,9 +803,9 @@ export class WorkflowRunner {
       let { directive, error } = extractDirective(result.text);
       const retries = Math.max(0, int(node.attrs, "output_retries") ?? 2);
       for (let k = 0; wantsRouting && (!directive || error) && k < retries; k++) {
-        this.log({ kind: "info", text: `Routing-JSON fehlt oder ist ungültig${error ? ` (${error})` : ""}, Korrektur ${k + 1}/${retries}` });
+        this.log({ kind: "info", text: `Routing JSON missing or invalid${error ? ` (${error})` : ""}, correction ${k + 1}/${retries}` });
         result = await session.prompt(
-          `Deine Antwort enthält kein gültiges Routing-JSON${error ? ` (${error})` : ""}. Antworte jetzt nur mit dem JSON-Objekt.`,
+          `Your response contains no valid routing JSON${error ? ` (${error})` : ""}. Reply now with only the JSON object.`,
         );
         if (result.aborted || this.cancelled) throw new CancelledError();
         ({ directive, error } = extractDirective(result.text));
@@ -820,8 +820,8 @@ export class WorkflowRunner {
 
       if (wantsRouting && (!directive || error)) {
         return {
-          outcome: { status: "failed", failureReason: error ?? "keine Routing-Direktive" },
-          summary: "Routing fehlt",
+          outcome: { status: "failed", failureReason: error ?? "no routing directive" },
+          summary: "routing missing",
           context,
           ...(modelInfo.model ? { model: modelInfo.model } : {}),
         };
@@ -851,9 +851,9 @@ export class WorkflowRunner {
     };
   }
 
-  // ---------------------------------------------------------------- Hilfen
+  // ---------------------------------------------------------------- Helpers
 
-  /** Umgebung für Commands und pi: Run, Branch und Basis-Branch (z. B. für git diff "$PI_BOARD_BASE_BRANCH"...HEAD) */
+  /** Environment for commands and pi: run, branch and base branch (e.g. for git diff "$PI_BOARD_BASE_BRANCH"...HEAD) */
   private runEnv(): Record<string, string> {
     return { PI_BOARD_RUN_ID: this.state.id, PI_BOARD_BRANCH: this.state.branch, PI_BOARD_BASE_BRANCH: this.state.baseBranch };
   }
@@ -862,9 +862,9 @@ export class WorkflowRunner {
     if (!this.executors.checkpoint) return;
     try {
       const committed = await this.executors.checkpoint(this.state.worktree, `pi-board(${this.state.id}): ${node.id} #${this.state.visits[node.id] ?? 1}`);
-      if (committed) this.log({ kind: "info", text: `Checkpoint nach ${node.id} committet` });
+      if (committed) this.log({ kind: "info", text: `Checkpoint committed after ${node.id}` });
     } catch (err) {
-      this.log({ kind: "error", text: `Checkpoint fehlgeschlagen: ${(err as Error).message}` });
+      this.log({ kind: "error", text: `Checkpoint failed: ${(err as Error).message}` });
     }
   }
 

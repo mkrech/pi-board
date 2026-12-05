@@ -1,4 +1,4 @@
-// End-to-end ohne TUI: Wegwerf-Repo, Quick-Workflow, echtes pi. Verbraucht ein paar tausend Tokens.
+// End-to-end without the TUI: throwaway repo, quick workflow, real pi. Uses a few thousand tokens.
 //   node scripts/e2e.ts
 
 import { execFileSync } from "node:child_process";
@@ -15,13 +15,13 @@ git("init", "-q", "-b", "main");
 git("config", "user.email", "e2e@example.com");
 git("config", "user.name", "e2e");
 writeFileSync(join(repo, "README.md"), "# demo-app\n");
-writeFileSync(join(repo, ".board", "check.sh"), 'test "$(cat hello.txt)" = "hallo welt"\n');
+writeFileSync(join(repo, ".board", "check.sh"), 'test "$(cat hello.txt)" = "hello world"\n');
 git("add", "-A");
 git("commit", "-q", "-m", "init");
 
 const manager = new RunManager({ repo });
-const state = await manager.createRun(join(BUNDLED_WORKFLOWS, "quick.fabro"), "Lege hello.txt mit dem Inhalt 'hallo welt' an (ohne Zeilenumbruch am Ende)", {
-  task: "Lege hello.txt mit dem Inhalt 'hallo welt' an (ohne Zeilenumbruch am Ende)",
+const state = await manager.createRun(join(BUNDLED_WORKFLOWS, "quick.fabro"), "Create hello.txt with the content 'hello world' (no trailing newline)", {
+  task: "Create hello.txt with the content 'hello world' (no trailing newline)",
 });
 console.log(`Run ${state.id} in ${state.worktree}`);
 let lastLen = 0;

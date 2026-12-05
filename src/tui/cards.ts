@@ -1,4 +1,4 @@
-// Inhalte für Karten und Statuszeilen eines Runs.
+// Content for a run's cards and status lines.
 
 import type { Column } from "../board/columns.ts";
 import { remainingOf } from "../engine/runner.ts";
@@ -22,19 +22,19 @@ export function elapsed(state: RunState, now: number): string {
   return formatDuration((state.finishedAt ?? now) - state.createdAt);
 }
 
-/** „v3 · 12m übrig“, „Stopp“ – leer, wenn der Run weder Versionen noch Budget hat */
+/** "v3 · ⏱12m", "stop" – empty if the run has neither versions nor a budget */
 export function deliveryBadge(state: RunState, now: number): string {
   const parts: string[] = [];
   const last = state.versions?.at(-1);
   if (last) parts.push(c.cyan(`v${last.n}`));
   const remaining = remainingOf(state, now);
   if (remaining !== undefined) {
-    // kurz, damit es auf die Karte passt: ⏱12m, ⏱45s
+    // short so it fits on the card: ⏱12m, ⏱45s
     const short = remaining >= 60_000 ? `${Math.ceil(remaining / 60_000)}m` : `${Math.ceil(remaining / 1000)}s`;
-    const text = remaining === 0 ? "Zeit um" : `⏱${short}`;
+    const text = remaining === 0 ? "time up" : `⏱${short}`;
     parts.push(remaining === 0 ? c.red(text) : remaining < 5 * 60_000 ? c.orange(text) : c.gray(text));
   }
-  if (state.stopRequested && (state.status === "running" || state.status === "waiting")) parts.push(c.orange("Stopp"));
+  if (state.stopRequested && (state.status === "running" || state.status === "waiting")) parts.push(c.orange("stop"));
   return parts.join(c.darkGray(" · "));
 }
 
@@ -50,15 +50,15 @@ export function lastCommandStage(state: RunState) {
   return [...state.history].reverse().find((s) => s.type === "command" && s.status !== "running");
 }
 
-/** Statuszeile einer Karte (eine Zeile, farbig) */
+/** Status line of a card (one line, colored) */
 export function statusLine(state: RunState, now: number): string {
   switch (state.status) {
     case "waiting": {
-      const kind = state.pending?.kind === "extension" ? "pi fragt" : "?";
-      return c.orange(`${kind} ${state.pending?.title ?? "wartet auf Antwort"}`);
+      const kind = state.pending?.kind === "extension" ? "pi asks" : "?";
+      return c.orange(`${kind} ${state.pending?.title ?? "waiting for an answer"}`);
     }
     case "running": {
-      if (state.currentType === "command") return c.yellow(`${spinner(now)} läuft: ${state.currentNode}`);
+      if (state.currentType === "command") return c.yellow(`${spinner(now)} running: ${state.currentNode}`);
       const cmd = lastCommandStage(state);
       if (state.verifyStarted && cmd && cmd.status === "failed") {
         return c.red(`✗ ${cmd.nodeId}: ${cmd.summary ?? "failed"}`) + c.gray(` → ${state.currentNode}`);
@@ -69,22 +69,22 @@ export function statusLine(state: RunState, now: number): string {
     case "succeeded": {
       const cmd = lastCommandStage(state);
       const checks = cmd ? (cmd.status === "succeeded" ? c.green(`✓ ${cmd.nodeId}`) : c.red(`✗ ${cmd.nodeId}`)) + " · " : "";
-      return `${checks}${c.green("✓ mergebereit")}`;
+      return `${checks}${c.green("✓ ready to merge")}`;
     }
     case "failed": {
       const last = state.versions?.at(-1);
-      if (last) return c.red("✗ fehlgeschlagen") + c.gray(` · v${last.n} mergebar`);
-      // Scheiterte der Run an einem Command mit FAIL-Zeile, steht die auf der Karte (Details mit ⏎)
+      if (last) return c.red("✗ failed") + c.gray(` · v${last.n} mergeable`);
+      // If the run failed at a command with a FAIL line, that line goes on the card (details with ⏎)
       const stage = state.history.at(-1);
       if (stage?.type === "command" && stage.status === "failed" && stage.summary && !/^exit \d+$/.test(stage.summary)) {
         return c.red(`✗ ${stage.summary}`);
       }
-      return c.red(`✗ ${state.error ?? "fehlgeschlagen"}`);
+      return c.red(`✗ ${state.error ?? "failed"}`);
     }
     case "cancelled":
-      return c.gray("■ abgebrochen") + (state.versions?.length ? c.gray(` · v${state.versions.at(-1)!.n} mergebar`) : "");
+      return c.gray("■ cancelled") + (state.versions?.length ? c.gray(` · v${state.versions.at(-1)!.n} mergeable`) : "");
     case "interrupted":
-      return c.orange(`⚠ unterbrochen bei ${state.currentNode ?? "?"}`);
+      return c.orange(`⚠ interrupted at ${state.currentNode ?? "?"}`);
   }
 }
 
@@ -93,7 +93,7 @@ export function diffText(state: RunState): string {
   return `${c.green(`+${state.diff.added}`)} ${c.red(`-${state.diff.removed}`)}`;
 }
 
-/** Tastenhinweise einer Karte je nach Zustand */
+/** Key hints of a card depending on state */
 export function cardHints(state: RunState, column: Column, compact: boolean): string {
   const k = (key: string, rest: string) => (compact ? c.gray(key) : `${c.gray("[")}${c.white(key)}${c.gray("]")}${c.gray(rest)}`);
   switch (column) {

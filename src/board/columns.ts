@@ -1,4 +1,4 @@
-// Zuordnung eines Runs zu einer Board-Spalte, abgeleitet aus seinem Zustand (nicht aus dem Graph).
+// Mapping of a run to a board column, derived from its state (not from the graph).
 
 import type { RunState } from "../engine/types.ts";
 
@@ -16,8 +16,8 @@ export function columnFor(state: RunState): Column {
     case "waiting":
       return "pending";
     case "running": {
-      // Knoten mit phase-Attribut: plan steht immer in Working, verify in Verify,
-      // work in Working, bis die Verify-Phase einmal begonnen hat
+      // Nodes with a phase attribute: plan is always in Working, verify in Verify,
+      // work in Working until the verify phase has started once
       switch (state.currentPhase) {
         case "plan":
           return "working";
@@ -31,12 +31,12 @@ export function columnFor(state: RunState): Column {
       return state.verifyStarted ? "verify" : "working";
     }
     default:
-      // succeeded, failed, cancelled, interrupted: fertig, bereit zum Mergen oder Aufräumen
+      // succeeded, failed, cancelled, interrupted: done, ready to merge or clean up
       return "merge";
   }
 }
 
-/** Sortierung innerhalb einer Spalte: wartende zuerst nach Alter, sonst neueste Aktivität oben */
+/** Sorting within a column: waiting runs first by age, otherwise most recent activity on top */
 export function sortRuns(runs: RunState[]): RunState[] {
   return [...runs].sort((a, b) => {
     if (a.status === "waiting" && b.status === "waiting") return (a.pending?.createdAt ?? 0) - (b.pending?.createdAt ?? 0);

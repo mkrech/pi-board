@@ -1,17 +1,17 @@
-// Create Plan from Task: wie create-plan, aber aus einer freien Beschreibung im Feld "Aufgabe" statt aus
-// einer Spec-Datei. Ergebnis: .scratch/<kurzname>/plan.md (die Beschreibung steht als Abschnitt "Aufgabe"
-// darin) und fehlende Checks unter .board/; danach implement-plan mit diesem Plan.
-// Ohne Spec stellt niemand Rückfragen: die Annahmen stehen im Plan unter "Offene Punkte", beim Merge mit D lesen.
-// Prompt und Prüfskript teilt sich der Workflow mit create-plan.
+// Create Plan from Task: like create-plan, but from a free description in the "task" field instead of
+// a spec file. Result: .scratch/<short-name>/plan.md (the description appears as a "Task" section
+// in it) and missing checks under .board/; then implement-plan with this plan.
+// Without a spec, nobody asks questions: the assumptions are in the plan under "Open points", read them at merge with D.
+// The workflow shares prompt and check script with create-plan.
 
 digraph CreatePlanFromTask {
-    graph [goal="Umsetzungsplan für: {{ inputs.task }}", max_node_visits=3]
+    graph [goal="Implementation plan for: {{ inputs.task }}", max_node_visits=3]
 
     start [shape=Mdiamond, label="Start"]
     exit  [shape=Msquare, label="Exit"]
 
-    write_plan [label="Plan schreiben", phase="plan", thread_id="plan", fidelity="full", prompt="@prompts/create-plan/plan.md"]
-    check_plan [label="Plan prüfen", shape=parallelogram, phase="plan", script="@scripts/create-plan/check-plan.sh"]
+    write_plan [label="Write plan", phase="plan", thread_id="plan", fidelity="full", prompt="@prompts/create-plan/plan.md"]
+    check_plan [label="Check plan", shape=parallelogram, phase="plan", script="@scripts/create-plan/check-plan.sh"]
 
     start -> write_plan -> check_plan
     check_plan -> exit [condition="outcome=succeeded"]

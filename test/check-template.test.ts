@@ -21,7 +21,7 @@ function repo(files: Record<string, string>): string {
   return dir;
 }
 
-/** Vorlage in einem Repo ausführen; liefert den Exit-Code */
+/** Run the template in a repo; returns the exit code */
 function run(dir: string, stack: Stack, env: Record<string, string> = {}): number {
   writeFileSync(join(dir, "check.sh"), checkTemplate(stack));
   const { PI_BOARD_ALLOW_NO_TESTS: _, ...base } = process.env;
@@ -29,10 +29,10 @@ function run(dir: string, stack: Stack, env: Record<string, string> = {}): numbe
 }
 
 const PASSING = "import unittest\nclass T(unittest.TestCase):\n    def test_ok(self):\n        pass\n";
-const FAILING = "import unittest\nclass T(unittest.TestCase):\n    def test_rot(self):\n        self.fail('rot')\n";
+const FAILING = "import unittest\nclass T(unittest.TestCase):\n    def test_red(self):\n        self.fail('red')\n";
 
-describe("check.sh-Vorlagen", () => {
-  it("erkennt den Stack", () => {
+describe("check.sh templates", () => {
+  it("detects the stack", () => {
     assert.equal(detectStack(repo({ "package.json": "{}", "uv.lock": "" })), "node");
     assert.equal(detectStack(repo({ "uv.lock": "", "pyproject.toml": "" })), "python-uv");
     assert.equal(detectStack(repo({ "pyproject.toml": "" })), "python");
@@ -42,7 +42,7 @@ describe("check.sh-Vorlagen", () => {
     assert.equal(detectStack(repo({ "README.md": "" })), "unknown");
   });
 
-  it("jede Vorlage ist ein sh-Skript mit set -e und nennt die Konvention", () => {
+  it("every template is an sh script with set -e and states the convention", () => {
     for (const stack of ["node", "python-uv", "python", "rust", "go", "unknown"] as const) {
       const text = checkTemplate(stack);
       assert.match(text, /^#!\/bin\/sh\n/, stack);
@@ -51,14 +51,14 @@ describe("check.sh-Vorlagen", () => {
     }
   });
 
-  it("unbekannter Stack schlägt fehl, bis die Vorlage angepasst ist", () => {
+  it("an unknown stack fails until the template is adapted", () => {
     assert.equal(run(repo({}), "unknown"), 1);
   });
 
   const hasPytest = spawnSync("python3", ["-c", "import pytest"]).status === 0;
-  it("Python: grün mit Tests, rot bei rotem Test, rot ohne Tests außer mit PI_BOARD_ALLOW_NO_TESTS=1", { skip: hasPytest && "pytest installiert, die Vorlage nähme pytest" }, () => {
+  it("Python: green with tests, red on a red test, red without tests unless PI_BOARD_ALLOW_NO_TESTS=1", { skip: hasPytest && "pytest installed, the template would use pytest" }, () => {
     assert.equal(run(repo({ "tests/test_a.py": PASSING }), "python"), 0);
-    assert.equal(run(repo({ "test_a.py": PASSING }), "python"), 0, "Tests im Wurzelverzeichnis");
+    assert.equal(run(repo({ "test_a.py": PASSING }), "python"), 0, "tests in the root directory");
     assert.equal(run(repo({ "tests/test_a.py": FAILING }), "python"), 1);
     const empty = repo({ "tests/__init__.py": "" });
     assert.equal(run(empty, "python"), 1);

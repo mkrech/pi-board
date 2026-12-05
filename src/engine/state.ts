@@ -17,7 +17,7 @@ export interface NewRunOptions {
   vars?: Record<string, string>;
 }
 
-/** goal des Graphen rendern; ohne goal-Attribut ist der Titel (die Aufgabe) das Ziel */
+/** Render the graph's goal; without a goal attribute the title (the task) is the goal */
 export function resolveGoal(workflow: Workflow, title: string, inputs: Record<string, string>, vars: Record<string, string> = {}): string {
   const raw = str(workflow.attrs, "goal");
   if (!raw) return title;

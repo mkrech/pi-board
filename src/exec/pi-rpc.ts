@@ -1,6 +1,6 @@
-// Minimaler Client für `pi --mode rpc` (https://pi.dev, docs/rpc.md).
-// Eigener Client statt des exportierten RpcClient: der startet `node dist/cli.js`, wir starten das
-// installierte `pi`-Binary und brauchen zusätzlich die Extension-UI-Dialoge.
+// Minimal client for `pi --mode rpc` (https://pi.dev, docs/rpc.md).
+// A custom client instead of the exported RpcClient: that one starts `node dist/cli.js`, we start the
+// installed `pi` binary and additionally need the extension UI dialogs.
 
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -8,7 +8,7 @@ import { StringDecoder } from "node:string_decoder";
 import type { LlmResult, LlmSession, LlmSessionOptions, RunStats, UiRequest } from "../engine/types.ts";
 
 export interface PiRpcOptions {
-  /** pi-Kommando, Standard "pi" (überschreibbar mit PI_BOARD_PI) */
+  /** pi command, default "pi" (override with PI_BOARD_PI) */
   command?: string;
   cwd: string;
   args: string[];
@@ -22,7 +22,7 @@ interface Pending {
   reject: (err: Error) => void;
 }
 
-/** Liest stdout zeilenweise, getrennt nur an LF (nicht readline, siehe pi-Doku) */
+/** Reads stdout line by line, split only at LF (not readline, see pi docs) */
 function attachLineReader(stream: NodeJS.ReadableStream, onLine: (line: string) => void): void {
   const decoder = new StringDecoder("utf8");
   let buffer = "";
@@ -72,7 +72,7 @@ export class PiRpcProcess {
     return new Promise((resolve, reject) => {
       let settled = false;
       child.once("error", (err) => {
-        this.exitError = new Error(`pi konnte nicht gestartet werden (${command}): ${err.message}`);
+        this.exitError = new Error(`pi could not be started (${command}): ${err.message}`);
         this.rejectAll(this.exitError);
         if (!settled) {
           settled = true;
@@ -80,7 +80,7 @@ export class PiRpcProcess {
         }
       });
       child.once("exit", (code, signal) => {
-        this.exitError = new Error(`pi beendet (code ${code ?? "–"}${signal ? `, ${signal}` : ""})${this.stderr ? `: ${this.stderr.trim().slice(-500)}` : ""}`);
+        this.exitError = new Error(`pi exited (code ${code ?? "–"}${signal ? `, ${signal}` : ""})${this.stderr ? `: ${this.stderr.trim().slice(-500)}` : ""}`);
         this.rejectAll(this.exitError);
         for (const l of this.listeners) l({ type: "__exit" });
         if (!settled) {
@@ -88,7 +88,7 @@ export class PiRpcProcess {
           reject(this.exitError);
         }
       });
-      // pi ist bereit, sobald es auf ein Kommando antwortet
+      // pi is ready as soon as it answers a command
       this.send({ type: "get_state" }).then(
         () => {
           if (!settled) {
@@ -114,7 +114,7 @@ export class PiRpcProcess {
   send(command: Json): Promise<Json> {
     if (this.exitError) return Promise.reject(this.exitError);
     const child = this.child;
-    if (!child) return Promise.reject(new Error("pi läuft nicht"));
+    if (!child) return Promise.reject(new Error("pi is not running"));
     const id = `b${++this.nextId}`;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
@@ -170,12 +170,12 @@ export class PiRpcProcess {
 
   private handleUiRequest(record: Json): void {
     const method = String(record.method);
-    if (!["select", "confirm", "input", "editor"].includes(method)) return; // notify, setStatus … ignorieren
+    if (!["select", "confirm", "input", "editor"].includes(method)) return; // ignore notify, setStatus …
     const id = String(record.id);
     const request: UiRequest = {
       id,
       method: method as UiRequest["method"],
-      title: String(record.title ?? "Frage von pi"),
+      title: String(record.title ?? "Question from pi"),
       ...(typeof record.message === "string" ? { message: record.message } : {}),
       ...(Array.isArray(record.options) ? { options: record.options.map(String) } : {}),
       ...(typeof record.placeholder === "string" ? { placeholder: record.placeholder } : {}),
@@ -209,7 +209,7 @@ function resultText(result: unknown): string {
   return content.filter((c) => c.type === "text" && c.text).map((c) => c.text).join("\n");
 }
 
-/** Eine pi-Session für einen Agent- oder Prompt-Knoten (bzw. einen ganzen Thread) */
+/** A pi session for an agent or prompt node (or a whole thread) */
 export class PiSession implements LlmSession {
   private readonly proc: PiRpcProcess;
   private readonly options: LlmSessionOptions;
@@ -240,7 +240,7 @@ export class PiSession implements LlmSession {
       const state = (await proc.request({ type: "get_state" })) as { sessionFile?: string } | undefined;
       if (typeof state?.sessionFile === "string") session.sessionFile = state.sessionFile;
     } catch {
-      // ohne Session-Datei lässt sich der Thread nur nicht fortsetzen
+      // without a session file the thread just cannot be resumed
     }
     session.resumed = resume !== undefined && session.sessionFile !== undefined;
     return session;
@@ -261,7 +261,7 @@ export class PiSession implements LlmSession {
         break;
       case "tool_execution_end": {
         const text = resultText(event.result).split("\n").filter(Boolean);
-        const tail = text.length > 3 ? [...text.slice(0, 2), `… (${text.length} Zeilen)`] : text;
+        const tail = text.length > 3 ? [...text.slice(0, 2), `… (${text.length} lines)`] : text;
         log({ kind: "tool_end", text: `${event.isError ? "✗" : "✓"} ${tail.join(" ⏎ ").slice(0, 300)}` });
         break;
       }
@@ -273,7 +273,7 @@ export class PiSession implements LlmSession {
   }
 
   async prompt(text: string): Promise<LlmResult> {
-    if (this.running) throw new Error("Session ist schon beschäftigt");
+    if (this.running) throw new Error("Session is already busy");
     this.running = true;
     try {
       const settled = new Promise<{ aborted: boolean }>((resolve, reject) => {
@@ -283,7 +283,7 @@ export class PiSession implements LlmSession {
             resolve({ aborted: event.aborted === true });
           } else if (event.type === "__exit") {
             off();
-            reject(new Error("pi wurde während der Stage beendet"));
+            reject(new Error("pi exited during the stage"));
           }
         });
       });
@@ -311,7 +311,7 @@ export class PiSession implements LlmSession {
       const s: RunStats = { tokens: stats.tokens?.total ?? 0, cost: stats.cost ?? 0 };
       this.options.onStats(s);
     } catch {
-      // Statistik ist optional
+      // statistics are optional
     }
   }
 

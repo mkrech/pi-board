@@ -1,4 +1,4 @@
-// Prüft die echte pi-Anbindung über RPC mit einem kurzen Prompt (verbraucht wenige Tokens).
+// Checks the real pi connection over RPC with a short prompt (uses few tokens).
 //   node scripts/pi-smoke.ts [agent|prompt]
 
 import { mkdtempSync } from "node:fs";
@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PiSession } from "../src/exec/pi-rpc.ts";
 
-//   node scripts/pi-smoke.ts prompt --no-extensions --no-skills   (weitere pi-Argumente)
+//   node scripts/pi-smoke.ts prompt --no-extensions --no-skills   (further pi arguments)
 const kind = (process.argv[2] ?? "prompt") as "agent" | "prompt";
 const resourceArgs = process.argv.slice(3);
 const dir = mkdtempSync(join(tmpdir(), "pi-board-smoke-"));
@@ -30,13 +30,13 @@ const session = await PiSession.open(
   },
   join(dir, "sessions"),
 );
-console.log(`pi gestartet nach ${Date.now() - started} ms`);
+console.log(`pi started after ${Date.now() - started} ms`);
 const prompt =
   kind === "agent"
-    ? 'Lege die Datei hello.txt mit dem Inhalt "hi" an und antworte dann mit {"outcome": "succeeded"}.'
-    : 'Antworte nur mit diesem JSON und sonst nichts: {"outcome": "succeeded", "preferred_next_label": "Approve"}';
+    ? 'Create the file hello.txt with the content "hi" and then reply with {"outcome": "succeeded"}.'
+    : 'Reply with only this JSON and nothing else: {"outcome": "succeeded", "preferred_next_label": "Approve"}';
 const result = await session.prompt(prompt);
-console.log(`Antwort (${Date.now() - started} ms, aborted=${result.aborted}):\n${result.text}`);
+console.log(`Response (${Date.now() - started} ms, aborted=${result.aborted}):\n${result.text}`);
 await session.close();
 console.log(`geschlossen, Verzeichnis ${dir}`);
 process.exit(0);

@@ -1,111 +1,111 @@
 # pi-board
 
-Ein Kanban-Board im Terminal, das Workflows im Stil von [Fabro](https://docs.fabro.sh) mit dem pi coding agent ausführt. Du beschreibst den Ablauf als DOT-Graph. pi-board legt pro Run einen git-Worktree an und startet für die LLM-Stages pi-Prozesse über RPC. Die Runs erscheinen als Karten in den Spalten Working, Pending, Verify und Merge. Fabro nennt sein Modell eine *dark software factory* – der Mensch definiert Specs, Gates und Verifikation, den Rest übernimmt die Fabrik; pi-board bringt diesen Ansatz ins Terminal.
+A Kanban board in the terminal that runs workflows in the style of [Fabro](https://docs.fabro.sh) with the pi coding agent. You describe the flow as a DOT graph. pi-board creates a git worktree per run and starts pi processes over RPC for the LLM stages. Runs appear as cards in the Working, Pending, Verify and Merge columns. Fabro calls its model a *dark software factory* – humans define specs, gates and verification, the factory handles the rest; pi-board brings this approach to the terminal.
 
 ```
- ◆ pi-board  ~/projects/api-server                                    2 laufend · 1 warten · $0.42 +?
+ ◆ pi-board  ~/projects/api-server                                    2 running · 1 waiting · $0.42 +?
 ┌▶───────────────────────────┐ ┌────────────────────────────┐ ┌────────────────────────────┐
 │api-server #b061f6       2m │ │shared-types #43bafa     6m │ │cli-tools #7266af     1h 5m │
 │Add rate limiting to auth   │ │Export utility type helpers │ │Add --verbose flag          │
 │Feature › approve           │ │Quick › fix ⟳2              │ │Quick › exit                │
-│? Plan annehmen?            │ │✗ checks: exit 1 → fix      │ │✓ checks · ✓ mergebereit    │
+│? Accept plan?              │ │✗ checks: exit 1 → fix      │ │✓ checks · ✓ ready to merge │
 │±0                [a]nswer  │ │+183 -31  [w]atch [s]teer   │ │+56 -12   [m]erge [d]iscard │
 └────────────────────────────┘ └────────────────────────────┘ └────────────────────────────┘
 ```
 
-So sieht das Board im Demo-Modus (`--demo`) aus:
+This is what the board looks like in demo mode (`--demo`):
 
-![pi-board im Demo-Modus: Karten in den Spalten Working, Pending und Verify](docs/example.png)
+![pi-board in demo mode: cards in the Working, Pending and Verify columns](docs/example.png)
 
-## Schnellstart
+## Quick start
 
-Du brauchst Node ≥ 22.18, git und ein eingerichtetes pi (`pi` im PATH).
+You need Node ≥ 22.18, git, and a configured pi (`pi` in PATH).
 
 ```bash
 cd pi-board
 npm install
-node bin/pi-board.ts --demo            # simulierte Runs, kein pi, keine Tokens
-node bin/pi-board.ts init ~/mein-repo  # Beispiel-Workflows nach .board/workflows, Vorlage .board/check.sh
-node bin/pi-board.ts ~/mein-repo       # Board für ein Repo öffnen
+node bin/pi-board.ts --demo            # simulated runs, no pi, no tokens
+node bin/pi-board.ts init ~/my-repo    # example workflows to .board/workflows, template .board/check.sh
+node bin/pi-board.ts ~/my-repo         # open the board for a repo
 ```
 
-Voraussetzungen im Repo:
+Requirements in the repo:
 
-- mindestens ein Commit; im Haupt-Checkout ist der Branch ausgecheckt, in den gemergt werden soll
-- Workflows, Specs, Pläne und `.board/check.sh` sind **committet**: Runs arbeiten im Worktree und sehen nur committete Dateien
-- Checks: die Beispiele rufen `.board/check.sh` auf, ohne die Datei nur `npm test` (bei `package.json`), sonst schlagen sie fehl; siehe [Checks](#checks)
+- at least one commit; in the main checkout, the branch you want to merge into is checked out
+- workflows, specs, plans and `.board/check.sh` are **committed**: runs work in the worktree and only see committed files
+- checks: the examples call `.board/check.sh`; without the file they fall back to `npm test` (when `package.json` exists), otherwise they fail; see [Checks](#checks)
 
-### pi-Pakete
+### pi packages
 
-pi-board selbst braucht keine pi-Extension, nur ein pi mit mindestens einem nutzbaren Modell. Für die Beispiel-Workflows sind diese Pakete sinnvoll (alle nutzerweit, `pi list` zeigt, was installiert ist):
+pi-board itself needs no pi extension, only a pi with at least one usable model. For the example workflows these packages are useful (all user-wide; `pi list` shows what is installed):
 
-| Paket | Installieren | Wofür | nötig? |
+| Package | Install | Purpose | Required? |
 |---|---|---|---|
-| Provider deiner Wahl, z. B. [pi-provider-kiro](https://www.npmjs.com/package/pi-provider-kiro) | `pi install npm:pi-provider-kiro` | Modelle über Kiro (`kiro/claude-sonnet-5-5` …); ohne Extension gehen die eingebauten Provider oder eigene in `~/.pi/agent/models.json` | ein Provider ja, welcher ist egal |
-| [pi-subagents](https://github.com/nicobailon/pi-subagents) | `pi install npm:pi-subagents` | Werkzeug `subagent`: die Simplify-Runden in `implement-plan` prüfen parallel mit drei `reviewer`-Subagenten | nein, ohne prüfen sie nacheinander |
-| [Matt Pococks Skills](https://github.com/mattpocock/skills) | `pi install git:github.com/mattpocock/skills` | Spec im pi-Chat erarbeiten (`/skill:grill-with-docs`, `/skill:to-spec`), siehe [Von der Spec zum Code](#von-der-spec-zum-code) | nein, `create-plan-from-task` geht auch ohne Spec |
+| Provider of your choice, e.g. [pi-provider-kiro](https://www.npmjs.com/package/pi-provider-kiro) | `pi install npm:pi-provider-kiro` | models via Kiro (`kiro/claude-sonnet-5-5` …); without the extension, the built-in providers or your own in `~/.pi/agent/models.json` work | one provider yes, which one doesn't matter |
+| [pi-subagents](https://github.com/nicobailon/pi-subagents) | `pi install npm:pi-subagents` | `subagent` tool: the simplify rounds in `implement-plan` run in parallel with three `reviewer` subagents | no, without it they run sequentially |
+| [Matt Pocock's Skills](https://github.com/mattpocock/skills) | `pi install git:github.com/mattpocock/skills` | develop the spec in the pi chat (`/skill:grill-with-docs`, `/skill:to-spec`), see [From spec to code](#from-spec-to-code) | no, `create-plan-from-task` works without a spec too |
 
-Standardmodell und Thinking-Stufe stehen in `~/.pi/agent/settings.json` (`defaultProvider`, `defaultModel`, `defaultThinkingLevel`), siehe [Modelle](#modelle). Schränkt ein Workflow `pi.extensions` ein, müssen Provider- und Subagent-Extension in der Liste stehen.
+The default model and thinking level live in `~/.pi/agent/settings.json` (`defaultProvider`, `defaultModel`, `defaultThinkingLevel`), see [Models](#models). If a workflow restricts `pi.extensions`, the provider and subagent extensions must be in the list.
 
-Pro Repo läuft nur eine pi-board-Instanz (Sperre `.board/lock`); darin können beliebig viele Runs parallel laufen. Für Dauerbetrieb oder Zugriff von einem anderen Rechner pi-board in einem herdr-Pane starten.
+Only one pi-board instance runs per repo (lock `.board/lock`); within it, any number of runs can run in parallel. For continuous operation or access from another machine, start pi-board in a herdr pane.
 
-## Bedienung
+## Controls
 
-| Taste | Wirkung |
+| Key | Effect |
 |---|---|
-| `←→` `↑↓` (oder `hjkl`) | Spalte und Karte wählen |
-| `n` | neuer Run: Workflow wählen (`←→`), Aufgabe und weitere Felder eingeben; `esc` bricht ab |
-| `⏎` | Details: Ausführungspfad, Stage-Ausgaben, Gate-Antworten (✎ = mit Notiz) |
-| `w` / `s` | Watch: Live-Stream von pi. Die Eingabe geht per `⏎` als steer, mit `tab` umgeschaltet als follow-up |
-| `a` | offene Frage beantworten (Human-Gate oder Dialog einer pi-Extension), mit `tab` optional eine Notiz |
-| `D` | Diff des Runs gegen die Basis |
-| `m` | erfolgreich beendeten Run mergen (`--no-ff`), Worktree und Branch entfernen; bei Konflikten oder wenn der Run eine Datei anlegt, die im Repo unversioniert liegt (z. B. eine alte `.board/check.sh`), wird nichts geändert |
-| `d` | beendeten Run verwerfen (löscht Worktree und Branch) |
-| `x` | laufenden Run abbrechen (Worktree bleibt erhalten) |
-| `/` | Karten filtern |
-| `r` | unterbrochenen oder abgebrochenen Run am aktuellen Knoten fortsetzen |
-| `f` | fertig machen: nach der laufenden Version aufhören (weicher Stopp, `x` bricht sofort ab) |
-| `b` | Zeitbudget ändern, absolut (`45m`) oder relativ (`+15m`) |
-| `q` | beenden; laufende Runs werden nach Rückfrage abgebrochen und beim nächsten Start als „unterbrochen“ angezeigt |
+| `←→` `↑↓` (or `hjkl`) | select column and card |
+| `n` | new run: choose workflow (`←→`), enter task and further fields; `esc` cancels |
+| `⏎` | details: execution path, stage outputs, gate answers (✎ = with note) |
+| `w` / `s` | watch: live stream from pi. Input is sent with `⏎` as steer, toggled with `tab` as follow-up |
+| `a` | answer an open question (human gate or dialog of a pi extension), optionally with a note via `tab` |
+| `D` | diff of the run against the base |
+| `m` | merge a successfully finished run (`--no-ff`), remove worktree and branch; on conflicts, or if the run creates a file that is unversioned in the repo (e.g. an old `.board/check.sh`), nothing is changed |
+| `d` | discard a finished run (deletes worktree and branch) |
+| `x` | cancel a running run (worktree is kept) |
+| `/` | filter cards |
+| `r` | resume an interrupted or cancelled run at the current node |
+| `f` | finish: stop after the running version (soft stop; `x` cancels immediately) |
+| `b` | change the time budget, absolute (`45m`) or relative (`+15m`) |
+| `q` | quit; active runs are cancelled after confirmation and shown as "interrupted" on the next start |
 
-Scheitert ein Command-Knoten und seine Ausgabe enthält eine Zeile `FAIL: …`, `ERROR: …` oder `Fehler: …`, zeigt die Karte diese Zeile statt nur `exit 1`.
+If a command node fails and its output contains a line `FAIL: …`, `ERROR: …` or `Fehler: …`, the card shows that line instead of just `exit 1`.
 
-### Fortsetzen nach einem Neustart
+### Resuming after a restart
 
-Wird pi-board beendet oder stürzt ab, während Runs laufen, bietet es beim nächsten Start an, sie fortzusetzen; einzeln geht es mit `r` auf der Karte (auch für mit `x` abgebrochene Runs). Weiter geht es am unterbrochenen Knoten, im selben Worktree, mit gespeicherten Besuchen und Kontext:
+If pi-board is quit or crashes while runs are active, it offers to resume them on the next start; individually, use `r` on the card (also for runs cancelled with `x`). It continues at the interrupted node, in the same worktree, with stored visits and context:
 
-| Knoten | Fortsetzen |
+| Node | Resume |
 |---|---|
-| Human-Gate | Frage wird neu gestellt |
-| Command | wird neu ausgeführt |
-| Agent ohne Thread, Prompt | startet neu mit Präambel |
-| Agent im Thread (`thread_id` + `fidelity="full"`) | gespeicherte pi-Session wird wieder geöffnet (`pi --session`) und bekommt „Neu seit deiner letzten Stage“; fehlt sie, neue Session mit ausführlicher Zusammenfassung |
+| Human gate | question is asked again |
+| Command | is run again |
+| Agent without thread, prompt | starts fresh with preamble |
+| Agent in thread (`thread_id` + `fidelity="full"`) | stored pi session is reopened (`pi --session`) and gets "New since your last stage"; if missing, a new session with a detailed summary |
 
-Der unterbrochene Besuch zählt nicht doppelt gegen `max_visits`. Der Workflow wird beim Fortsetzen neu geladen; gibt es den aktuellen Knoten nicht mehr, scheitert der Run mit einer Meldung.
+The interrupted visit does not count twice against `max_visits`. The workflow is reloaded on resume; if the current node no longer exists, the run fails with a message.
 
-Kosten zeigt pi-board so, wie pi sie meldet. Liefert ein Provider keine Preise (z. B. Kiro oder ein eigenes Gateway ohne Preise in `models.json`), steht dort „Kosten ?“ bzw. `+?` in der Summe.
+Costs are shown as pi reports them. If a provider supplies no prices (e.g. Kiro or a custom gateway without prices in `models.json`), it shows "cost ?" or `+?` in the total.
 
-## Von der Spec zum Code
+## From spec to code
 
-Für größere Aufgaben trennen die Beispiele, wie bei Fabros `implement-issue`, das Planen vom Umsetzen. Dazwischen gibst du Plan und Checks frei:
+For larger tasks, the examples separate planning from implementation, as in Fabro's `implement-issue`. In between you approve plan and checks:
 
 ```
-Spec im pi-Chat          Plan-Run                          Freigabe          Umsetzungs-Run
-(optional)               create-plan / -from-task          D lesen, m        implement-plan
-grill-with-docs ──▶ spec.md ──▶ plan.md + .board/*.sh ──▶ in main ──▶ Code, Tests ──▶ m
+Spec in the pi chat      Plan run                          Approval          Implementation run
+(optional)               create-plan / -from-task          D to read, m      implement-plan
+grill-with-docs ──▶ spec.md ──▶ plan.md + .board/*.sh ──▶ in main ──▶ Code, tests ──▶ m
 to-spec
 ```
 
-1. **Spec (optional):** im pi-Chat `/skill:grill-with-docs` und `/skill:to-spec`, mit lokalem Tracker (`/skill:setup-matt-pocock-skills`, „Local markdown“). Ergebnis: `.scratch/<feature>/spec.md`. Committen.
-2. **Plan:** `n` → `create-plan`, Feld `spec` = Pfad relativ zum Repo (z. B. `.scratch/<feature>/spec.md`). Ohne Spec: `create-plan-from-task` mit einer Beschreibung im Feld Aufgabe. Ergebnis: `plan.md` und fehlende Checks (`.board/build.sh`, `.board/check.sh`, `.board/lint.sh`, falls ein Linter läuft).
-3. **Freigabe:** Karte in Merge, mit `D` Plan und Checks lesen, mit `m` übernehmen. Der Merge ist die Freigabe; `d` verwirft den Plan.
-4. **Umsetzung:** `n` → `implement-plan`, Feld `plan` = Pfad zur `plan.md`. Ergebnis nach dem Lauf mit `D` prüfen, mit `m` mergen.
+1. **Spec (optional):** in the pi chat `/skill:grill-with-docs` and `/skill:to-spec`, with a local tracker (`/skill:setup-matt-pocock-skills`, "Local markdown"). Result: `.scratch/<feature>/spec.md`. Commit it.
+2. **Plan:** `n` → `create-plan`, field `spec` = path relative to the repo (e.g. `.scratch/<feature>/spec.md`). Without a spec: `create-plan-from-task` with a description in the task field. Result: `plan.md` and missing checks (`.board/build.sh`, `.board/check.sh`, `.board/lint.sh`, if a linter runs).
+3. **Approval:** card in Merge, read plan and checks with `D`, accept with `m`. The merge is the approval; `d` discards the plan.
+4. **Implementation:** `n` → `implement-plan`, field `plan` = path to `plan.md`. Review the result after the run with `D`, merge with `m`.
 
-Für kleine Aufgaben ohne Plan reichen `quick` oder `feature` (plant selbst, mit Gate).
+For small tasks without a plan, `quick` or `feature` suffice (they plan themselves, with a gate).
 
 ## Workflows
 
-Workflows sind `.fabro`- oder `.dot`-Dateien in `.board/workflows/`. pi-board liest sie bei jedem `n` neu; laufende Runs behalten ihren Graphen. Die mitgelieferten Beispiele erscheinen im Dialog mit „(Beispiel)“, aber nur, solange das Repo keine Datei mit demselben Namen hat; `pi-board init` kopiert sie samt `prompts/` und `scripts/` ins Repo, dort lassen sie sich anpassen. Sie nutzen eine Teilmenge von [Fabros DOT-Sprache](https://docs.fabro.sh/reference/dot-language):
+Workflows are `.fabro` or `.dot` files in `.board/workflows/`. pi-board re-reads them on every `n`; active runs keep their graph. The bundled examples appear in the dialog with "(example)", but only as long as the repo has no file with the same name; `pi-board init` copies them along with `prompts/` and `scripts/` into the repo, where you can adapt them. They use a subset of [Fabro's DOT language](https://docs.fabro.sh/reference/dot-language):
 
 ```dot
 digraph Quick {
@@ -116,8 +116,8 @@ digraph Quick {
     subgraph cluster_impl {
         label = "Implementation"
         node [thread_id="impl", fidelity="full"]
-        implement [prompt="Setze um: {{ goal }}"]
-        fix       [prompt="Die Checks schlagen fehl. Behebe die Ursache."]
+        implement [prompt="Implement: {{ goal }}"]
+        fix       [prompt="The checks are failing. Fix the root cause."]
     }
     checks [script="@scripts/check.sh"]
 
@@ -130,93 +130,93 @@ digraph Quick {
 
 | Fabro | pi-board |
 |---|---|
-| `box` (agent) | pi mit Tools im Worktree |
-| `tab` (prompt) | pi mit `--no-tools`, eigene Session |
-| `parallelogram` / `script=` | Shell im Worktree, Exit-Code 0 = `succeeded` |
-| `hexagon` (human) | Pending-Karte; Optionen aus den Kanten-Labels (`[A] Approve`), `freeform=true` für Freitext |
-| `diamond` (conditional) | wertet `condition=` aus |
-| `thread_id` + `fidelity="full"` | eine pi-Session über mehrere Knoten; Folgeknoten bekommen „Neu seit deiner letzten Stage“ (z. B. die Check-Ausgabe) |
-| `model_stylesheet`, `model`, `provider`, `reasoning_effort` | `--model`, `--provider`, `--thinking`; siehe [Modelle](#modelle) |
-| `output_schema="routing"` | Routing-JSON am Ende der Antwort, mit Korrekturrunden |
-| `max_visits`, `max_node_visits`, `max_retries`, `on_failure`, `retry_target`, `goal_gate`, `timeout` | wie bei Fabro |
-| `{{ goal }}`, `{{ inputs.X }}` | Platzhalter; jedes `inputs.X` außer `task` wird ein eigenes Feld im Dialog „Neuer Run“ |
-| `prompt="@datei.md"`, `script="@datei.sh"` | Datei relativ zur Workflow-Datei, beim Laden eingelesen; in Skripten werden Platzhalter für die Shell gequotet |
-| `phase="plan"`, `"work"`, `"verify"` (pi-board) | Spalte, solange der Knoten läuft: `plan` und `work` in Working, `verify` in Verify; ab dem ersten `verify` bleibt die Karte in Verify, außer bei `plan`. Ohne Angabe: Command-Knoten sind `verify`, alle anderen `work` |
+| `box` (agent) | pi with tools in the worktree |
+| `tab` (prompt) | pi with `--no-tools`, own session |
+| `parallelogram` / `script=` | shell in the worktree, exit code 0 = `succeeded` |
+| `hexagon` (human) | Pending card; options from edge labels (`[A] Approve`), `freeform=true` for free text |
+| `diamond` (conditional) | evaluates `condition=` |
+| `thread_id` + `fidelity="full"` | one pi session across several nodes; follow-up nodes get "New since your last stage" (e.g. the check output) |
+| `model_stylesheet`, `model`, `provider`, `reasoning_effort` | `--model`, `--provider`, `--thinking`; see [Models](#models) |
+| `output_schema="routing"` | routing JSON at the end of the response, with correction rounds |
+| `max_visits`, `max_node_visits`, `max_retries`, `on_failure`, `retry_target`, `goal_gate`, `timeout` | as in Fabro |
+| `{{ goal }}`, `{{ inputs.X }}` | placeholders; every `inputs.X` except `task` becomes its own field in the "New Run" dialog |
+| `prompt="@file.md"`, `script="@file.sh"` | file relative to the workflow file, read in at load time; in scripts, placeholders are shell-quoted |
+| `phase="plan"`, `"work"`, `"verify"` (pi-board) | column while the node runs: `plan` and `work` in Working, `verify` in Verify; from the first `verify` the card stays in Verify, except for `plan`. Without it: command nodes are `verify`, all others `work` |
 
-Command-Knoten und pi sehen die Umgebungsvariablen `PI_BOARD=1`, `PI_BOARD_RUN_ID`, `PI_BOARD_BRANCH` und `PI_BOARD_BASE_BRANCH`. Da pi-board nach jeder Stage einen Checkpoint committet, ist ein einfaches `git diff` meist leer; die Änderungen eines Runs zeigt `git diff "$PI_BOARD_BASE_BRANCH"...HEAD`.
+Command nodes and pi see the environment variables `PI_BOARD=1`, `PI_BOARD_RUN_ID`, `PI_BOARD_BRANCH` and `PI_BOARD_BASE_BRANCH`. Because pi-board commits a checkpoint after every stage, a plain `git diff` is usually empty; the changes of a run are shown by `git diff "$PI_BOARD_BASE_BRANCH"...HEAD`.
 
-Mitgeliefert sind in `examples/workflows/`:
+Bundled in `examples/workflows/`:
 
-| Workflow | Ablauf | Felder |
+| Workflow | Flow | Fields |
 |---|---|---|
-| `quick` | implement → checks ⇄ fix | Aufgabe |
-| `bugfix` | diagnose → Gate → repair → checks ⇄ again | Aufgabe |
-| `feature` | plan → Gate → implement → checks ⇄ fix → review (Approve/Changes) | Aufgabe |
-| `create-plan` | check_spec → write_plan ⇄ check_plan; schreibt `plan.md` neben die Spec, legt fehlende Checks an, ändert keinen Code | Aufgabe, `spec` |
-| `create-plan-from-task` | write_plan ⇄ check_plan; wie `create-plan`, aber aus der Beschreibung im Feld Aufgabe, Plan unter `.scratch/<kurzname>/plan.md` | Aufgabe |
-| `implement-plan` | toolchain → preflight compile → preflight lint ⇄ fix → implement (TDD) → simplify ×2 → verify ⇄ fixup; Port von [Fabros implement-plan](https://github.com/fabro-sh/fabro/tree/main/.fabro/workflows/implement-plan), Abweichungen im Dateikopf | Aufgabe, `plan` |
-| `versions` | next → checks ⇄ fix (grün = Version vN) → audit → nächste Version, bis Ziel erreicht, Budget um oder Stopp (`f`); siehe [unten](#versionen-und-zeitbudget) | Aufgabe |
-| `goal` | work ⇄ Completion Audit (Done/Continue) → verify ⇄ fixup; aus [Fabro](https://github.com/fabro-sh/fabro/tree/main/.fabro/workflows/goal), das Audit läuft in einer eigenen Session (`#audit` im Stylesheet) | Aufgabe |
+| `quick` | implement → checks ⇄ fix | task |
+| `bugfix` | diagnose → Gate → repair → checks ⇄ again | task |
+| `feature` | plan → Gate → implement → checks ⇄ fix → review (Approve/Changes) | task |
+| `create-plan` | check_spec → write_plan ⇄ check_plan; writes `plan.md` next to the spec, creates missing checks, changes no code | task, `spec` |
+| `create-plan-from-task` | write_plan ⇄ check_plan; like `create-plan` but from the description in the task field, plan under `.scratch/<short-name>/plan.md` | task |
+| `implement-plan` | toolchain → preflight compile → preflight lint ⇄ fix → implement (TDD) → simplify ×2 → verify ⇄ fixup; port of [Fabro's implement-plan](https://github.com/fabro-sh/fabro/tree/main/.fabro/workflows/implement-plan), deviations in the file header | task, `plan` |
+| `versions` | next → checks ⇄ fix (green = version vN) → audit → next version until the goal is reached, budget is used up or stop (`f`); see [below](#versions-and-time-budget) | task |
+| `goal` | work ⇄ Completion Audit (Done/Continue) → verify ⇄ fixup; from [Fabro](https://github.com/fabro-sh/fabro/tree/main/.fabro/workflows/goal), the audit runs in its own session (`#audit` in the stylesheet) | task |
 
-Was die Plan- und Umsetzungs-Workflows im Einzelnen tun:
+What the planning and implementation workflows do in detail:
 
-- **`create-plan`** bricht sofort ab, wenn es die Spec nicht gibt, und schlägt committete Dateien mit gleichem Namen vor. Der Plan enthält Zusammenfassung, Dateien, Schritte mit Akzeptanzkriterien, Tests, Checks und offene Punkte. `check_plan` verlangt genau eine `plan.md`, `.board/build.sh` und `.board/check.sh`; neue Checks müssen auf dem jetzigen Stand grün sein, vorhandene bleiben unverändert, Code darf sich nicht ändern.
-- **`create-plan-from-task`** teilt Prompt und Prüfskript mit `create-plan`. Ohne Spec stellt niemand Rückfragen: die Annahmen stehen im Plan unter „Offene Punkte“, beim Merge lesen.
-- **`implement-plan`** hält ohne `.board/check.sh` gleich bei `toolchain` an. `.board/build.sh` und `.board/lint.sh` sind optional, ohne sie werden die Vorprüfungen übersprungen. `verify` übernimmt wie bei Fabro zuerst den Basis-Branch (bei Konflikten bricht es ab, `fixup` löst sie), dann build, lint und check. Die beiden Simplify-Runden nutzen denselben Prompt (Fabros Original); bei Fabro laufen sie mit zwei verschiedenen Modellen, hier über das Stylesheet einstellbar.
+- **`create-plan`** stops immediately if the spec does not exist, and suggests committed files with the same name. The plan contains a summary, files, steps with acceptance criteria, tests, checks and open points. `check_plan` requires exactly one `plan.md`, `.board/build.sh` and `.board/check.sh`; new checks must be green on the current state, existing ones stay unchanged, code must not change.
+- **`create-plan-from-task`** shares prompt and check script with `create-plan`. Without a spec, nobody asks questions: the assumptions are in the plan under "Open points", read them at merge time.
+- **`implement-plan`** stops right at `toolchain` without `.board/check.sh`. `.board/build.sh` and `.board/lint.sh` are optional; without them the preflight checks are skipped. `verify` first merges in the base branch, as in Fabro (on conflicts it aborts, `fixup` resolves them), then build, lint and check. The two simplify rounds use the same prompt (Fabro's original); in Fabro they run with two different models, here adjustable via the stylesheet.
 
-Prüfen kannst du einen Workflow mit `node bin/pi-board.ts check <datei>`; Fehler zeigt auch der Dialog „Neuer Run“ und verweigert dann den Start. Was von Fabro abweicht oder noch fehlt (Parallel-Knoten, Sub-Workflows), steht in [docs/decisions.md](docs/decisions.md).
+You can validate a workflow with `node bin/pi-board.ts check <file>`; errors are also shown in the "New Run" dialog, which then refuses to start. What differs from Fabro or is still missing (parallel nodes, sub-workflows) is in [docs/decisions.md](docs/decisions.md).
 
 ### Checks
 
-Die Beispiel-Workflows prüfen mit `.board/check.sh` im Worktree des Runs (über `scripts/check.sh`). Was ein Projekt prüft, steht damit im Repo, nicht im Workflow. Ohne die Datei läuft bei `package.json` noch `npm test`, sonst schlägt der Check mit „Kein Check konfiguriert“ fehl.
+The example workflows check with `.board/check.sh` in the run's worktree (via `scripts/check.sh`). What a project checks is thus in the repo, not in the workflow. Without the file, `npm test` still runs when `package.json` exists; otherwise the check fails with "No check configured".
 
-Konvention für `check.sh`:
+Convention for `check.sh`:
 
-- Exit-Code ungleich 0, wenn Build oder Tests fehlschlagen
-- ebenfalls Fehler, wenn **keine Tests gefunden** werden, außer `PI_BOARD_ALLOW_NO_TESTS=1` ist gesetzt; das setzt `create-plan`, um neue Checks auf dem noch leeren Stand zu prüfen. Achtung: `python3 -m unittest` und pytest enden ohne Tests mit Exit-Code 5
+- exit code non-zero if build or tests fail
+- also an error if **no tests are found**, unless `PI_BOARD_ALLOW_NO_TESTS=1` is set; `create-plan` sets it to check new checks on the still-empty state. Note: `python3 -m unittest` and pytest exit with code 5 when there are no tests
 
-So entsteht die Datei:
+This is how the file is created:
 
-- `pi-board init` legt eine Vorlage passend zum erkannten Stack an (Node, Python mit uv, Python, Rust, Go); eine vorhandene `check.sh` bleibt unangetastet
-- `create-plan` und `create-plan-from-task` legen sie zusammen mit dem Plan an, wenn sie fehlt, dazu `build.sh` und, falls ein Linter läuft (auch über `uvx`/`npx`), `lint.sh`. Das hilft bei einem leeren Repo, in dem es noch nichts zu erkennen gibt. Vor dem Merge mit `D` prüfen: der Agent schreibt hier den Maßstab für die Umsetzung
+- `pi-board init` creates a template matching the detected stack (Node, Python with uv, Python, Rust, Go); an existing `check.sh` is left untouched
+- `create-plan` and `create-plan-from-task` create it together with the plan if it is missing, plus `build.sh` and, if a linter runs (also via `uvx`/`npx`), `lint.sh`. This helps with an empty repo where there is nothing to detect yet. Check before merging with `D`: the agent writes the yardstick for the implementation here
 
-Die Agent-Knoten sollen `check.sh` danach nicht mehr ändern. Erzwungen wird das nicht, deshalb vor dem Merge im Diff darauf achten.
+The agent nodes should not modify `check.sh` afterwards. This is not enforced, so watch for it in the diff before merging.
 
-### Versionen und Zeitbudget
+### Versions and time budget
 
-Für „früh eine kleine v1, dann Version für Version besser“ (pi-board-Erweiterung, kein Fabro-Standard):
+For "ship a small v1 early, then improve version by version" (a pi-board extension, not a Fabro standard):
 
-| Attribut | Wo | Wirkung |
+| Attribute | Where | Effect |
 |---|---|---|
-| `budget="20m"` | Graph | Zeitbudget des Runs; zählt nur Laufzeit, keine Pausen zwischen Unterbrechung und Fortsetzen. Im Lauf mit `b` änderbar |
-| `budget_steer=true` | Graph | läuft das Budget während einer LLM-Stage ab (oder kommt ein Stopp), bekommt der Agent einmal per Steer Bescheid |
-| `version=true` | Knoten | nach Erfolg: Änderungen committen, Tag `run/<id>/v<n>`; ohne Änderung seit der letzten Version kein neuer Tag |
+| `budget="20m"` | graph | time budget of the run; counts only runtime, no pauses between interruption and resume. Changeable during the run with `b` |
+| `budget_steer=true` | graph | if the budget runs out during an LLM stage (or a stop arrives), the agent is told once via steer |
+| `version=true` | node | after success: commit changes, tag `run/<id>/v<n>`; no new tag if nothing changed since the last version |
 
-Bedingungen können `internal.remaining_min`, `internal.elapsed_min`, `internal.budget_exhausted`, `internal.stop_requested` und `internal.version_count` nutzen. Agenten sehen Restbudget und Versionen im Block „Stand der Lieferung“.
+Conditions can use `internal.remaining_min`, `internal.elapsed_min`, `internal.budget_exhausted`, `internal.stop_requested` and `internal.version_count`. Agents see the remaining budget and versions in the "Delivery status" block.
 
-Beim Mergen (`m`) wird bei Runs mit Versionen **die letzte veröffentlichte Version** übernommen, nicht später begonnene Arbeit; das geht auch, wenn der Run danach scheiterte oder abgebrochen wurde. Die Tags bleiben nach dem Merge erhalten, beim Verwerfen (`d`) werden sie gelöscht. Karte: `v2 · ⏱12m`, Detailansicht: Budget und Versionsliste.
+When merging (`m`), runs with versions take **the last published version**, not work started later; this works even if the run failed or was cancelled afterwards. The tags remain after the merge; on discard (`d`) they are deleted. Card: `v2 · ⏱12m`, detail view: budget and version list.
 
-### Modelle
+### Models
 
-Welches Modell ein Knoten bekommt, entscheidet in dieser Reihenfolge (das Erste gewinnt):
+Which model a node gets is decided in this order (the first wins):
 
-1. `model`, `provider`, `reasoning_effort` am Knoten
-2. `model_stylesheet` im Graph
-3. pis Standard aus `~/.pi/agent/settings.json` (`defaultProvider`, `defaultModel`, `defaultThinkingLevel`)
+1. `model`, `provider`, `reasoning_effort` on the node
+2. `model_stylesheet` in the graph
+3. pi's default from `~/.pi/agent/settings.json` (`defaultProvider`, `defaultModel`, `defaultThinkingLevel`)
 
 ```dot
 graph [goal="{{ inputs.task }}", max_node_visits=4,
        model_stylesheet="* { model: kiro/claude-sonnet-5-5; reasoning_effort: medium; } .implementation { reasoning_effort: high; }"]
 ```
 
-Selektoren: `*` < Shape (`box`, `tab`) < `.klasse` (auch aus Subgraph-Labels, `"Implementation"` → `.implementation`) < `#knoten-id`. Modelle immer mit Provider-Präfix; verfügbare zeigt `pi --list-models`.
+Selectors: `*` < shape (`box`, `tab`) < `.class` (also from subgraph labels, `"Implementation"` → `.implementation`) < `#node-id`. Models always with a provider prefix; available ones are shown by `pi --list-models`.
 
-- Knoten im selben Thread behalten das Modell des ersten Knotens; ein anderes Modell braucht eine eigene Session.
-- `implement-plan` setzt wie Fabro `reasoning_effort="xhigh"` bzw. `"max"` an seinen Knoten; das gewinnt über Stylesheet und Standard. Für eine andere Stufe die Datei mit `pi-board init` ins Repo kopieren und dort ändern. Hohe Stufen machen die Runs deutlich langsamer und teurer.
+- Nodes in the same thread keep the model of the first node; a different model needs its own session.
+- `implement-plan` sets `reasoning_effort="xhigh"` or `"max"` on its nodes, as in Fabro; this wins over stylesheet and default. For a different level, copy the file into the repo with `pi-board init` and change it there. High levels make runs noticeably slower and more expensive.
 
-### pi-Ressourcen pro Run oder Knoten
+### pi resources per run or node
 
-Ohne Angabe lädt pi in jedem Run alle installierten Extensions, Skills und MCP-Server. Das lässt sich am Graph (für alle Knoten) oder am einzelnen Agent- bzw. Prompt-Knoten einschränken:
+Without specifying anything, pi loads all installed extensions, skills and MCP servers in every run. This can be restricted on the graph (for all nodes) or on an individual agent or prompt node:
 
 ```dot
 graph [goal="{{ inputs.task }}", pi.extensions=none, pi.mcp=false]
@@ -224,56 +224,56 @@ implement [prompt="…", pi.skills="./skills/tdd"]
 review    [prompt="…", pi.extensions="builtin:mcp, ./ext/guard.ts"]
 ```
 
-| Attribut | Werte | pi-Argumente |
+| Attribute | Values | pi arguments |
 |---|---|---|
-| `pi.extensions` | `all` (Standard), `none`, Liste von Pfaden oder `builtin:<name>` | `--no-extensions`, je Eintrag `-e` |
-| `pi.skills` | `all` (Standard), `none`, Liste von Pfaden | `--no-skills`, je Eintrag `--skill` |
-| `pi.mcp` | `true` (Standard), `false` | `--no-mcp` |
+| `pi.extensions` | `all` (default), `none`, list of paths or `builtin:<name>` | `--no-extensions`, per entry `-e` |
+| `pi.skills` | `all` (default), `none`, list of paths | `--no-skills`, per entry `--skill` |
+| `pi.mcp` | `true` (default), `false` | `--no-mcp` |
 
-Pfade gelten relativ zum Worktree, also zum Repo. In einem Thread teilen sich die Knoten eine pi-Session; es gilt die Einstellung des ersten ausgeführten Knotens. Achtung: Kommt der Provider oder das Subagent-Tool aus einer Extension (z. B. `pi-provider-kiro`, `pi-subagents`), muss sie bei `pi.extensions` mit aufgeführt werden.
+Paths are relative to the worktree, i.e. to the repo. In a thread, nodes share one pi session; the setting of the first executed node applies. Note: if the provider or the subagent tool comes from an extension (e.g. `pi-provider-kiro`, `pi-subagents`), it must be listed under `pi.extensions`.
 
-## Dateien im Repo
+## Files in the repo
 
-| Pfad | Inhalt | in git |
+| Path | Content | in git |
 |---|---|---|
-| `.board/workflows/` | eigene Workflows samt `prompts/` und `scripts/` | ja |
-| `.board/check.sh` | Tests ([Konvention](#checks)) | ja |
-| `.board/build.sh`, `.board/lint.sh` | optionale Vorprüfungen von `implement-plan` | ja |
-| `.scratch/<feature>/spec.md`, `plan.md` | Spec und Plan (Konvention von Matts lokalem Tracker und `create-plan`) | ja |
-| `.board/runs/<id>.json` | Zustand der Runs | nein |
-| `.board/sessions/<id>/` | pi-Sessions der Runs (mit Ergebnissen der Subagenten) | nein |
-| `.board/lock` | Sperre der laufenden Instanz | nein |
-| `../<repo>-run-<id>/` | Worktree eines Runs, Branch `run/<id>` | eigener Branch |
+| `.board/workflows/` | own workflows including `prompts/` and `scripts/` | yes |
+| `.board/check.sh` | tests ([convention](#checks)) | yes |
+| `.board/build.sh`, `.board/lint.sh` | optional preflight checks of `implement-plan` | yes |
+| `.scratch/<feature>/spec.md`, `plan.md` | spec and plan (convention of Matt's local tracker and `create-plan`) | yes |
+| `.board/runs/<id>.json` | state of the runs | no |
+| `.board/sessions/<id>/` | pi sessions of the runs (with subagent results) | no |
+| `.board/lock` | lock of the running instance | no |
+| `../<repo>-run-<id>/` | worktree of a run, branch `run/<id>` | own branch |
 
-Die drei lokalen Einträge schließt pi-board über `.git/info/exclude` aus; die `.gitignore` des Repos bleibt unverändert.
+pi-board excludes the three local entries via `.git/info/exclude`; the repo's `.gitignore` stays unchanged.
 
-## Architektur
+## Architecture
 
-![pi-board Architektur](docs/architecture.svg)
+![pi-board architecture](docs/architecture.svg)
 
-Der RunManager lädt den Workflow, legt den Worktree an und startet pro Run einen `WorkflowRunner`. Der Runner kennt `src/exec/` nicht. Er arbeitet nur gegen das Interface `Executors` aus `engine/types.ts`, das der RunManager hineinreicht: im Normalfall `createLocalExecutors` (pi über RPC, Shell, git), im Demo-Modus simulierte Executors aus `src/demo.ts`.
+The RunManager loads the workflow, creates the worktree and starts a `WorkflowRunner` per run. The runner does not know `src/exec/`. It works only against the `Executors` interface from `engine/types.ts`, which the RunManager passes in: normally `createLocalExecutors` (pi over RPC, shell, git), in demo mode simulated executors from `src/demo.ts`.
 
-## Entwickeln
+## Development
 
 ```bash
-npm test                    # node --test: Parser, Engine, Workflows, Skripte (mit echtem git), Spalten, Sperre
+npm test                    # node --test: parser, engine, workflows, scripts (with real git), columns, lock
 npm run typecheck           # tsc
-node scripts/snapshot.ts    # TUI headless mit Demo-Daten als Text rendern
-node scripts/pi-smoke.ts    # echte pi-RPC-Anbindung prüfen (wenige Tokens), weitere pi-Argumente möglich
-node scripts/e2e.ts         # Quick-Workflow mit echtem pi in einem Wegwerf-Repo
+node scripts/snapshot.ts    # render the TUI headless with demo data as text
+node scripts/pi-smoke.ts    # verify the real pi RPC connection (few tokens), further pi arguments possible
+node scripts/e2e.ts         # quick workflow with real pi in a throwaway repo
 ```
 
-| Pfad | Inhalt |
+| Path | Content |
 |---|---|
-| `src/dot/parse.ts` | DOT-Parser für Fabros Teilmenge |
-| `src/workflow/` | Laden (inkl. `@datei`), Modell, Validierung, Bedingungen, Kantenauswahl, Stylesheet, Templates, Human-Gates, Routing-JSON, pi-Ressourcen |
-| `src/engine/runner.ts` | Ausführung eines Runs |
-| `src/exec/` | pi-RPC-Client, Shell, git (Worktrees, Merge mit Konflikt- und Kollisionsprüfung) |
-| `src/board/` | RunManager (Worktrees, Zustand, Logs), Spaltenzuordnung, Sperre, Vorlagen für `check.sh` |
-| `src/tui/` | Board, Detail, Watch, Diff, Dialoge |
-| `examples/workflows/` | Beispiel-Workflows, `prompts/` und `scripts/` |
-| `docs/` | `decisions.md` (Abweichungen von Fabro), `todo.md` (geplante Arbeiten), `ideas.md` (Ideen ohne Reihenfolge), `architecture.svg` |
+| `src/dot/parse.ts` | DOT parser for Fabro's subset |
+| `src/workflow/` | loading (incl. `@file`), model, validation, conditions, edge selection, stylesheet, templates, human gates, routing JSON, pi resources |
+| `src/engine/runner.ts` | execution of a run |
+| `src/exec/` | pi RPC client, shell, git (worktrees, merge with conflict and collision checks) |
+| `src/board/` | RunManager (worktrees, state, logs), column mapping, lock, templates for `check.sh` |
+| `src/tui/` | board, detail, watch, diff, dialogs |
+| `examples/workflows/` | example workflows, `prompts/` and `scripts/` |
+| `docs/` | `decisions.md` (deviations from Fabro), `ideas.md` (ideas without order), `architecture.svg` |
 
-## Sicherheit
+## Security
 
-pi läuft mit deinen normalen Rechten im Worktree, Command-Knoten führen Shell-Befehle aus dem Workflow aus. Beides kann außerhalb des Worktrees lesen und schreiben, z. B. im Home-Verzeichnis. Starte nur Workflows, denen du vertraust. Isolierung (eigene VM, microVM pro Run) ist in [docs/ideas.md](docs/ideas.md) beschrieben.
+pi runs with your normal permissions in the worktree; command nodes execute shell commands from the workflow. Both can read and write outside the worktree, e.g. in the home directory. Only start workflows you trust. Isolation (own VM, microVM per run) is described in [docs/ideas.md](docs/ideas.md).

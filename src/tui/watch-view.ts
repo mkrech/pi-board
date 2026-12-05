@@ -1,4 +1,4 @@
-// Watch: Live-Stream eines Runs (Text, Tools, Commands) mit Steer-Eingabe.
+// Watch: live stream of a run (text, tools, commands) with steer input.
 
 import type { LogEntry, RunState } from "../engine/types.ts";
 import { statusLine } from "./cards.ts";
@@ -7,7 +7,7 @@ import { c, fit, sanitize, spread, wrapText } from "./draw.ts";
 export interface WatchModel {
   run: RunState;
   log: LogEntry[];
-  /** Zeilen vom Ende aus nach oben gescrollt; 0 = folgt dem Ende */
+  /** Lines scrolled up from the end; 0 = follows the end */
   scrollBack: number;
   inputLine: string;
   mode: "steer" | "followUp";
@@ -30,7 +30,7 @@ export function formatLog(log: LogEntry[], width: number): string[] {
         break;
       case "thinking": {
         const lines = wrapText(text.trim(), width - 2);
-        const tail = lines.length > 4 ? [`… ${lines.length - 4} Zeilen Denken`, ...lines.slice(-4)] : lines;
+        const tail = lines.length > 4 ? [`… ${lines.length - 4} lines of thinking`, ...lines.slice(-4)] : lines;
         out.push(...tail.map((l) => c.dim(c.italic(`  ${l}`))));
         break;
       }
@@ -66,7 +66,7 @@ export function renderWatch(model: WatchModel, width: number, height: number): s
   const inputHeight = 3;
   const bodyHeight = height - out.length - inputHeight;
   const lines = formatLog(model.log, width - 2).map((l) => ` ${l}`);
-  if (lines.length === 0) lines.push(c.gray(" Noch keine Ausgabe. Ausgaben erscheinen, sobald pi arbeitet."));
+  if (lines.length === 0) lines.push(c.gray(" No output yet. Output appears as soon as pi is working."));
   const maxBack = Math.max(0, lines.length - bodyHeight);
   const back = Math.min(model.scrollBack, maxBack);
   const end = lines.length - back;
@@ -79,12 +79,12 @@ export function renderWatch(model: WatchModel, width: number, height: number): s
   if (model.canSteer) {
     out.push(fit(` ${c.magenta(label)} ${model.inputLine}`, width));
   } else {
-    out.push(fit(c.gray(" (Steuern nur während Agent- und Prompt-Stages möglich)"), width));
+    out.push(fit(c.gray(" (steering is only possible during agent and prompt stages)"), width));
   }
-  const scrollInfo = back > 0 ? c.orange(` ↑${back} Zeilen – End folgt wieder dem Ende `) : "";
+  const scrollInfo = back > 0 ? c.orange(` ↑${back} lines – End follows the end again `) : "";
   out.push(
     spread(
-      c.gray(" ⏎ senden  tab steer/follow-up  ↑↓ PgUp PgDn scrollen  ctrl+x abort  esc zurück"),
+      c.gray(" ⏎ send  tab steer/follow-up  ↑↓ PgUp PgDn scroll  ctrl+x abort  esc back"),
       scrollInfo,
       width,
     ),

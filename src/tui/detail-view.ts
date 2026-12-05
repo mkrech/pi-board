@@ -1,4 +1,4 @@
-// Run-Detail: links der Ausführungspfad, rechts die gewählte Stage.
+// Run detail: execution path on the left, the selected stage on the right.
 
 import type { RunState, StageRecord } from "../engine/types.ts";
 import { columnFor } from "../board/columns.ts";
@@ -10,7 +10,7 @@ export interface DetailModel {
   run: RunState;
   stageIndex: number;
   scroll: number;
-  /** Knoten des Workflows, die noch nie besucht wurden */
+  /** Workflow nodes that have never been visited */
   unvisited: string[];
   now: number;
 }
@@ -49,17 +49,17 @@ function stageDuration(stage: StageRecord, now: number): string {
 }
 
 function stageDetails(run: RunState, stage: StageRecord | undefined, width: number, now: number): string[] {
-  if (!stage) return [c.gray("Noch keine Stage.")];
+  if (!stage) return [c.gray("No stage yet.")];
   const lines: string[] = [];
   const kv = (k: string, v: string) => lines.push(`${c.gray(fit(k, 10))} ${v}`);
   lines.push(c.bold(c.white(`${stage.label}`)) + c.gray(`  (${stage.nodeId})`));
-  kv("Typ", stage.type);
+  kv("Type", stage.type);
   kv("Status", `${stageIcon(stage, now)} ${stage.status}${stage.summary && stage.type !== "human" ? c.gray(` – ${stage.summary}`) : ""}`);
-  kv("Besuch", String(stage.visit) + (stage.attempts && stage.attempts > 1 ? c.orange(` · Versuch ${stage.attempts}`) : ""));
-  kv("Dauer", stageDuration(stage, now));
-  if (stage.model) kv("Modell", stage.model);
+  kv("Visit", String(stage.visit) + (stage.attempts && stage.attempts > 1 ? c.orange(` · attempt ${stage.attempts}`) : ""));
+  kv("Duration", stageDuration(stage, now));
+  if (stage.model) kv("Model", stage.model);
   if (stage.route) kv("Route", `${stage.route}${stage.next ? c.gray(` → ${stage.next}`) : ""}`);
-  if (stage.error) kv("Fehler", c.red(stage.error));
+  if (stage.error) kv("Error", c.red(stage.error));
 
   const isLast = run.history.at(-1) === stage;
   let body: string | undefined;
@@ -68,25 +68,25 @@ function stageDetails(run: RunState, stage: StageRecord | undefined, width: numb
     const text = run.context[`response.${stage.nodeId}`];
     if (typeof text === "string") {
       body = text;
-      heading = "Letzte Antwort";
+      heading = "Last response";
     }
   } else if (stage.type === "command") {
     const later = run.history.slice(run.history.indexOf(stage) + 1).some((s) => s.type === "command");
     const out = run.context["command.output"];
     if (!later && typeof out === "string") {
       body = out;
-      heading = "Ausgabe (Ende)";
+      heading = "Output (tail)";
     }
   } else if (stage.type === "human") {
-    // Antwort dieses Besuchs (der Kontext enthält nur die letzte Antwort des Gates)
-    const note = stage.summary ? / – „(.*)“$/s.exec(stage.summary) : null;
+    // Answer of this visit (the context only holds the gate's last answer)
+    const note = stage.summary ? / – "(.*)"$/s.exec(stage.summary) : null;
     if (stage.summary && stage.status !== "waiting") {
-      body = note ? `${stage.summary.slice(0, note.index)}\n\nNotiz: ${note[1]}` : stage.summary;
-      heading = "Antwort";
+      body = note ? `${stage.summary.slice(0, note.index)}\n\nNote: ${note[1]}` : stage.summary;
+      heading = "Answer";
     }
     if (isLast && run.pending) {
       body = run.pending.title;
-      heading = "Offene Frage (a = antworten)";
+      heading = "Open question (a = answer)";
     }
   }
   if (body !== undefined) {
@@ -114,14 +114,14 @@ export function renderDetail(model: DetailModel, width: number, height: number):
   const leftWidth = Math.min(44, Math.max(30, Math.floor(width * 0.34)));
   const rightWidth = width - leftWidth - 1;
 
-  // Linke Spalte: Pfad
+  // Left column: path
   const pathLines: string[] = [];
   const summaryWidth = Math.max(6, leftWidth - 2 - 2 - 15 - 7 - 1);
   run.history.forEach((stage, i) => {
     const selected = i === model.stageIndex;
-    // Gate-Antworten mit Notiz: Label ohne Notiz, dafür ✎ am Ende
+    // Gate answers with a note: label without the note, ✎ at the end instead
     let summary = stage.summary ? c.gray(fit(stage.summary, summaryWidth)) : c.gray(stageDuration(stage, now));
-    const note = stage.type === "human" && stage.summary ? / – „.*“$/.exec(stage.summary) : null;
+    const note = stage.type === "human" && stage.summary ? / – ".*"$/.exec(stage.summary) : null;
     if (note && stage.summary) {
       const label = stage.summary.slice(0, note.index);
       summary = `${c.gray(fit(label, summaryWidth - 2))} ${c.orange("✎")}`;
@@ -130,27 +130,27 @@ export function renderDetail(model: DetailModel, width: number, height: number):
     pathLines.push(selected ? c.selBg(fit(`${c.white("▶")}${text}`, leftWidth - 2)) : ` ${text}`);
   });
   if (model.unvisited.length > 0) {
-    pathLines.push("", c.darkGray(" nicht besucht:"));
+    pathLines.push("", c.darkGray(" not visited:"));
     for (const id of model.unvisited) pathLines.push(c.darkGray(` ○ ${id}`));
   }
-  pathLines.push("", c.gray(` ${run.history.length} Stages · ${Object.values(run.visits).filter((v) => v > 1).length} Schleifen`));
-  // Auswahl sichtbar halten
+  pathLines.push("", c.gray(` ${run.history.length} stages · ${Object.values(run.visits).filter((v) => v > 1).length} loops`));
+  // Keep the selection visible
   const leftInner = bodyHeight - 2;
   const leftOffset = Math.max(0, model.stageIndex - leftInner + 3);
-  const left = box(pathLines.slice(leftOffset), leftWidth, { border: c.darkGray, title: c.white("Pfad") }, bodyHeight);
+  const left = box(pathLines.slice(leftOffset), leftWidth, { border: c.darkGray, title: c.white("Path") }, bodyHeight);
 
-  // Rechte Spalte: Stage-Details, scrollbar
+  // Right column: stage details, scrollable
   const stage = run.history[model.stageIndex];
   const delivery: string[] = [];
   if (run.budgetMs !== undefined) {
     const remaining = remainingOf(run, now) ?? 0;
-    delivery.push(`${c.gray(fit("Budget", 10))} ${formatDuration(run.budgetMs - remaining)} von ${formatDuration(run.budgetMs)}${remaining === 0 ? c.red(" · Zeit um") : c.gray(` · ${formatDuration(remaining)} übrig`)}${run.stopRequested ? c.orange(" · Stopp angefordert") : ""}`);
+    delivery.push(`${c.gray(fit("Budget", 10))} ${formatDuration(run.budgetMs - remaining)} of ${formatDuration(run.budgetMs)}${remaining === 0 ? c.red(" · time up") : c.gray(` · ${formatDuration(remaining)} left`)}${run.stopRequested ? c.orange(" · stop requested") : ""}`);
   }
   for (const v of run.versions ?? []) {
-    delivery.push(`${c.gray(fit(v === run.versions![0] ? "Versionen" : "", 10))} ${c.cyan(`v${v.n}`)} ${c.gray(v.commit.slice(0, 7))} ${c.gray(`nach ${formatDuration(v.elapsedMs)} · ${v.nodeId} · ${v.tag}`)}`);
+    delivery.push(`${c.gray(fit(v === run.versions![0] ? "Versions" : "", 10))} ${c.cyan(`v${v.n}`)} ${c.gray(v.commit.slice(0, 7))} ${c.gray(`after ${formatDuration(v.elapsedMs)} · ${v.nodeId} · ${v.tag}`)}`);
   }
   const info = [
-    `${c.gray(fit("Ziel", 10))} ${run.goal}`,
+    `${c.gray(fit("Goal", 10))} ${run.goal}`,
     `${c.gray(fit("Worktree", 10))} ${run.worktree}`,
     ...delivery,
     "",
@@ -167,6 +167,6 @@ export function renderDetail(model: DetailModel, width: number, height: number):
   }, bodyHeight);
 
   for (let i = 0; i < bodyHeight; i++) out.push(`${left[i] ?? ""} ${right[i] ?? ""}`);
-  out.push(fit(c.gray(" ↑↓ Stage  PgUp/PgDn scrollen  w watch  s steer  a answer  D diff  m merge  r resume  f fertig  b budget  x abort  esc zurück"), width));
+  out.push(fit(c.gray(" ↑↓ stage  PgUp/PgDn scroll  w watch  s steer  a answer  D diff  m merge  r resume  f finish  b budget  x abort  esc back"), width));
   return out.slice(0, height).map((l) => fit(l, width));
 }

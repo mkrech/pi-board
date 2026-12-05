@@ -1,7 +1,7 @@
-// Vorlagen für .board/check.sh, abhängig vom erkannten Stack des Repos.
-// Die Workflows rufen nur noch .board/check.sh auf; was ein Projekt prüft, gehört ins Repo.
-// Konvention: ohne gefundene Tests schlägt der Check fehl, außer PI_BOARD_ALLOW_NO_TESTS=1
-// (create-plan prüft neue Checks so auf dem noch leeren Stand).
+// Templates for .board/check.sh, depending on the repo's detected stack.
+// The workflows only call .board/check.sh; what a project checks belongs in the repo.
+// Convention: the check fails if no tests are found, unless PI_BOARD_ALLOW_NO_TESTS=1
+// (create-plan uses this to validate new checks before any code exists).
 
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -27,18 +27,18 @@ function hasTestPy(repo: string): boolean {
 }
 
 const HEADER = `#!/bin/sh
-# Checks für pi-board-Runs (läuft im Worktree des Runs). Anpassen und committen.
-# Konvention: schlägt fehl, wenn Tests fehlschlagen oder keine Tests gefunden werden;
-# mit PI_BOARD_ALLOW_NO_TESTS=1 (Prüfung in create-plan) sind fehlende Tests erlaubt.
+# Checks for pi-board runs (runs in the run's worktree). Adapt and commit.
+# Convention: fails if tests fail or no tests are found;
+# with PI_BOARD_ALLOW_NO_TESTS=1 (check in create-plan) missing tests are allowed.
 set -e
 `;
 
-/** Gemeinsamer Teil für Python: pytest, falls installiert, sonst unittest; leere Testmenge erkennen */
+/** Shared part for Python: pytest if installed, otherwise unittest; detect an empty test set */
 function python(py: string, prepare: string): string {
   return `${HEADER}${prepare}
 if ${py} -c 'import pytest' 2>/dev/null; then
   set +e; ${py} -m pytest -q; rc=$?; set -e
-  # pytest: Exit 5 = keine Tests gefunden
+  # pytest: exit 5 = no tests found
   if [ $rc = 5 ] && [ "\${PI_BOARD_ALLOW_NO_TESTS:-0}" = 1 ]; then exit 0; fi
   exit $rc
 fi
@@ -48,7 +48,7 @@ set +e; out=$(${py} -m unittest discover -s "$dir" -v 2>&1); rc=$?; set -e
 printf '%s\\n' "$out"
 if printf '%s\\n' "$out" | grep -q '^Ran 0 tests'; then
   if [ "\${PI_BOARD_ALLOW_NO_TESTS:-0}" = 1 ]; then exit 0; fi
-  echo "FAIL: keine Tests gefunden"
+  echo "FAIL: no tests found"
   exit 1
 fi
 exit $rc
@@ -73,7 +73,7 @@ cargo test
 go test ./...
 `;
     case "unknown":
-      return `${HEADER}echo "Kein Stack erkannt: .board/check.sh anpassen (Build, Lint, Tests)"
+      return `${HEADER}echo "FAIL: no stack detected: adapt .board/check.sh (build, lint, tests)"
 exit 1
 `;
   }

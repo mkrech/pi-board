@@ -1,5 +1,5 @@
-// Bugfix: erst diagnostizieren und reproduzieren, Diagnose freigeben, dann beheben.
-// Modell über Kiro (Extension pi-provider-kiro), in graph [...] übernehmen:
+// Bugfix: first diagnose and reproduce, approve the diagnosis, then fix.
+// Model via Kiro (extension pi-provider-kiro), add to graph [...]:
 //   model_stylesheet="* { model: kiro/claude-sonnet-5-5; reasoning_effort: high; }"
 
 digraph Bugfix {
@@ -12,17 +12,17 @@ digraph Bugfix {
         label = "Bugfix"
         node [thread_id="bug", fidelity="full"]
 
-        diagnose [label="Diagnose", phase="plan", prompt="Untersuche diesen Fehler: {{ goal }}\nBaue zuerst eine Reproduktion (am besten ein fehlschlagender Test). Ändere noch keinen Produktionscode. Beschreibe Ursache und geplanten Fix."]
-        repair   [label="Fix", prompt="Behebe den Fehler wie besprochen. Der Reproduktions-Test muss danach grün sein."]
-        again    [label="Nachbessern", prompt="Die Checks schlagen noch fehl. Behebe die Ursache."]
+        diagnose [label="Diagnose", phase="plan", prompt="Investigate this bug: {{ goal }}\nFirst build a reproduction (preferably a failing test). Do not change production code yet. Describe the cause and the planned fix."]
+        repair   [label="Fix", prompt="Fix the bug as discussed. The reproduction test must be green afterwards."]
+        again    [label="Fix again", prompt="The checks are still failing. Fix the root cause."]
     }
 
-    confirm [label="Diagnose korrekt?", shape=hexagon]
+    confirm [label="Diagnosis correct?", shape=hexagon]
     checks  [label="Checks", script="@scripts/check.sh"]
 
     start -> diagnose -> confirm
-    confirm -> repair   [label="[Y] Ja, beheben"]
-    confirm -> diagnose [label="[N] Nein, weiter suchen"]
+    confirm -> repair   [label="[Y] Yes, fix"]
+    confirm -> diagnose [label="[N] No, keep searching"]
     confirm -> repair   [freeform=true]
 
     repair -> checks

@@ -1,26 +1,26 @@
-// Implement Plan: originalgetreuer Port von Fabros Workflow
-// (.fabro/workflows/implement-plan, https://github.com/fabro-sh/fabro). Gleicher Graph, gleiche Knoten,
-// gleiche Prompts (englisch), gleiche Limits.
-// Den Plan dafür schreibt create-plan aus einer Spec oder create-plan-from-task aus einer Beschreibung (wie Fabros implement-issue mit plan → implement-plan);
-// create-plan legt dabei auch eine fehlende .board/check.sh an, danach läuft dieser Workflow ohne Handgriff.
+// Implement Plan: faithful port of Fabro's workflow
+// (.fabro/workflows/implement-plan, https://github.com/fabro-sh/fabro). Same graph, same nodes,
+// same prompts (English), same limits.
+// The plan for it is written by create-plan from a spec or create-plan-from-task from a description (like Fabro's implement-issue with plan → implement-plan);
+// create-plan also creates a missing .board/check.sh, after which this workflow runs without manual steps.
 //
-// Geändert, damit er außerhalb von Fabros eigenem Repo und ohne Sandbox läuft:
-// - goal: der Plan-Pfad kommt als Feld "plan" aus dem Dialog (Fabro: fester Text "Implement and simplify")
-// - Skripte: statt Fabros Rust/Bun-Pipeline die Dateien im Repo
-//     .board/check.sh  Pflicht, Tests (Vorlage: pi-board init)
-//     .board/build.sh  optional, Compile-Vorprüfung (Fabro: cargo check)
-//     .board/lint.sh   optional, Lint-Vorprüfung (Fabro: clippy -D warnings)
-//   toolchain prüft nur, ob .board/check.sh da ist; Fabro installiert hier Rust per curl | sh und sudo
-// - verify übernimmt wie Fabro zuerst den Basis-Branch (lokal, nicht origin/main), bricht bei Konflikten
-//   aber den Merge ab, damit kein halb gemergter Stand committet wird; fixup löst sie dann
-// - Modelle: Fabro setzt am Knoten provider="openrouter" mit claude-opus bzw. openai/gpt-5.6-sol.
-//   Hier ohne feste Modelle; reasoning_effort wie bei Fabro. Entsprechung über Kiro und GitHub Copilot,
-//   in graph [...] übernehmen:
+// Changed so it runs outside Fabro's own repo and without a sandbox:
+// - goal: the plan path comes as the "plan" field from the dialog (Fabro: fixed text "Implement and simplify")
+// - scripts: instead of Fabro's Rust/Bun pipeline, the files in the repo
+//     .board/check.sh  required, tests (template: pi-board init)
+//     .board/build.sh  optional, compile preflight (Fabro: cargo check)
+//     .board/lint.sh   optional, lint preflight (Fabro: clippy -D warnings)
+//   toolchain only checks whether .board/check.sh exists; Fabro installs Rust here via curl | sh and sudo
+// - verify first merges in the base branch, as in Fabro (local, not origin/main), but aborts the merge on
+//   conflicts so no half-merged state is committed; fixup then resolves them
+// - models: Fabro sets provider="openrouter" on the node with claude-opus or openai/gpt-5.6-sol.
+//   Here without fixed models; reasoning_effort as in Fabro. Equivalent via Kiro and GitHub Copilot,
+//   add to graph [...]:
 //     model_stylesheet="* { model: kiro/claude-opus-4-8; } #implement { model: github-copilot/gpt-5.6-sol; } #simplify_sol { model: github-copilot/gpt-5.6-sol; }"
-// - simplify.md: ${AGENT_TOOL_NAME} durch pi-subagents' Tool subagent ersetzt (Vordergrund, sonst nacheinander);
-//   Diff gegen $PI_BOARD_BASE_BRANCH statt git diff, weil pi-board nach jeder Stage einen Checkpoint committet
-// - phase="plan" an den Vorprüfungen, damit die Karte bis implement in Working steht
-// - fix_lints und fixup: Prompt auf generische Checks verallgemeinert (Fabro nennt clippy, Rust und TypeScript)
+// - simplify.md: ${AGENT_TOOL_NAME} replaced by pi-subagents' tool subagent (foreground, otherwise sequentially);
+//   diff against $PI_BOARD_BASE_BRANCH instead of git diff, because pi-board commits a checkpoint after every stage
+// - phase="plan" on the preflight checks so the card stays in Working until implement
+// - fix_lints and fixup: prompt generalized to generic checks (Fabro names clippy, Rust and TypeScript)
 
 digraph ImplementPlan {
     graph [goal="Implement and simplify the plan in {{ inputs.plan }}"]
@@ -29,9 +29,9 @@ digraph ImplementPlan {
     start [shape=Mdiamond, label="Start"]
     exit  [shape=Msquare, label="Exit"]
 
-    toolchain         [label="Toolchain", shape=parallelogram, phase="plan", max_retries=0, script="if [ -f .board/check.sh ]; then echo '.board/check.sh vorhanden'; else echo 'Kein .board/check.sh: Vorlage mit pi-board init anlegen und committen'; exit 1; fi"]
-    preflight_compile [label="Preflight Compile", shape=parallelogram, phase="plan", max_retries=0, script="if [ -f .board/build.sh ]; then sh .board/build.sh 2>&1; else echo 'Kein .board/build.sh, Compile-Vorprüfung übersprungen'; fi"]
-    preflight_lint    [label="Preflight Lint", shape=parallelogram, phase="plan", max_retries=0, script="if [ -f .board/lint.sh ]; then sh .board/lint.sh 2>&1; else echo 'Kein .board/lint.sh, Lint-Vorprüfung übersprungen'; fi"]
+    toolchain         [label="Toolchain", shape=parallelogram, phase="plan", max_retries=0, script="if [ -f .board/check.sh ]; then echo '.board/check.sh present'; else echo 'No .board/check.sh: create a template with pi-board init and commit it'; exit 1; fi"]
+    preflight_compile [label="Preflight Compile", shape=parallelogram, phase="plan", max_retries=0, script="if [ -f .board/build.sh ]; then sh .board/build.sh 2>&1; else echo 'No .board/build.sh, compile preflight skipped'; fi"]
+    preflight_lint    [label="Preflight Lint", shape=parallelogram, phase="plan", max_retries=0, script="if [ -f .board/lint.sh ]; then sh .board/lint.sh 2>&1; else echo 'No .board/lint.sh, lint preflight skipped'; fi"]
     fix_lints         [label="Fix Lints", phase="plan", prompt="The preflight lint step failed. Read the lint output from context and fix all lint warnings.", reasoning_effort="xhigh", max_visits=3]
     implement         [label="Implement", prompt="Read the plan file referenced in the goal and implement every step. Make all the code changes described in the plan. Use red/green TDD.", reasoning_effort="xhigh"]
     simplify_opus     [label="Simplify (Claude Opus)", prompt="@prompts/simplify.md", reasoning_effort="xhigh"]

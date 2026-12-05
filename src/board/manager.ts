@@ -1,5 +1,5 @@
-// RunManager: legt Runs an (Worktree + Zustand), startet die Runner, speichert den Zustand unter
-// .board/runs/<id>.json und hält die Live-Logs für Watch.
+// RunManager: creates runs (worktree + state), starts the runners, stores the state under
+// .board/runs/<id>.json and keeps the live logs for watch.
 
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync } from "node:fs";
@@ -22,10 +22,10 @@ const PERSIST_DELAY = 250;
 export interface WorkflowInfo {
   path: string;
   name: string;
-  /** aus pi-board mitgeliefertes Beispiel statt aus dem Repo */
+  /** Example bundled with pi-board instead of from the repo */
   bundled: boolean;
   load: LoadResult;
-  /** Namen der inputs.X-Platzhalter im Graph */
+  /** Names of the inputs.X placeholders in the graph */
   inputs: string[];
 }
 
@@ -37,9 +37,9 @@ export interface ManagedRun {
 
 export interface ManagerOptions {
   repo: string;
-  /** eigene Executors (Demo, Tests); sonst pi + Shell + git */
+  /** Custom executors (demo, tests); otherwise pi + shell + git */
   executors?: (run: RunState) => Executors;
-  /** ohne git: kein Worktree, kein Merge (Demo) */
+  /** Without git: no worktree, no merge (demo) */
   noGit?: boolean;
   piCommand?: string;
 }
@@ -47,17 +47,17 @@ export interface ManagerOptions {
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const BUNDLED_WORKFLOWS = resolve(HERE, "../../examples/workflows");
 
-/** Run als unterbrochen markieren; eine laufende oder wartende Stage gilt als abgebrochen */
+/** Mark a run as interrupted; a running or waiting stage counts as cancelled */
 function markInterrupted(state: RunState): void {
-  // Endzeit = letzte Aktivität; beim Laden alter Stände nicht "jetzt", sonst zählt die Dauer weiter
+  // End time = last activity; when loading old state not "now", otherwise the duration keeps counting
   const end = state.finishedAt ?? state.updatedAt ?? Date.now();
-  // Laufzeit bis zur letzten Aktivität mitnehmen (Absturz ohne sauberes Ende)
+  // Keep the runtime up to the last activity (crash without a clean end)
   if (state.activeSince !== undefined) {
     state.activeMs = (state.activeMs ?? 0) + Math.max(0, end - state.activeSince);
     delete state.activeSince;
   }
   state.status = "interrupted";
-  state.error = "pi-board wurde beendet, während der Run lief";
+  state.error = "pi-board was quit while the run was active";
   state.finishedAt = end;
   delete state.pending;
   const last = state.history.at(-1);
@@ -92,7 +92,7 @@ export class RunManager {
     return join(this.repo, BOARD_DIR);
   }
 
-  // ---------------------------------------------------------------- Beobachten
+  // ---------------------------------------------------------------- Observing
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -116,11 +116,11 @@ export class RunManager {
     return this.runs.get(id);
   }
 
-  // ---------------------------------------------------------------- Sperre
+  // ---------------------------------------------------------------- Lock
 
   /**
-   * Sperre für dieses Repo setzen (wirft LockError, wenn eine andere Instanz läuft).
-   * Gibt die übernommene verwaiste Sperre zurück, falls es eine gab.
+   * Acquire the lock for this repo (throws LockError if another instance is running).
+   * Returns the orphaned lock that was taken over, if there was one.
    */
   lock(): LockInfo | undefined {
     if (this.releaseLock) return undefined;
@@ -135,9 +135,9 @@ export class RunManager {
     this.releaseLock = undefined;
   }
 
-  // ---------------------------------------------------------------- Laden und Speichern
+  // ---------------------------------------------------------------- Loading and saving
 
-  /** Gespeicherte Runs laden; laufende gelten nach einem Neustart als unterbrochen */
+  /** Load saved runs; running ones count as interrupted after a restart */
   loadPersisted(): void {
     const dir = join(this.boardDir, "runs");
     if (!existsSync(dir)) return;
@@ -146,11 +146,11 @@ export class RunManager {
       try {
         const state = JSON.parse(readFileSync(join(dir, file), "utf8")) as RunState;
         if (state.merged) continue;
-        // auch "interrupted" nachbessern: ältere Stände ließen die letzte Stage auf "running"
+        // also repair "interrupted": older state left the last stage on "running"
         if (state.status === "running" || state.status === "waiting" || state.status === "interrupted") markInterrupted(state);
         this.runs.set(state.id, { state, log: [] });
       } catch {
-        // kaputte Datei überspringen
+        // skip a broken file
       }
     }
     this.notify();
@@ -162,7 +162,7 @@ export class RunManager {
     this.ensureExcludes();
   }
 
-  /** Zustand, Sessions und Sperre nie committen: lokal ausschließen, ohne .gitignore zu ändern */
+  /** Never commit state, sessions and lock: exclude locally without changing .gitignore */
   private ensureExcludes(): void {
     if (this.options.noGit) return;
     try {
@@ -173,7 +173,7 @@ export class RunManager {
         if (missing.length > 0) appendFileSync(exclude, `${current.endsWith("\n") || !current ? "" : "\n"}${missing.join("\n")}\n`);
       }
     } catch {
-      // nicht kritisch
+      // not critical
     }
   }
 
@@ -193,11 +193,11 @@ export class RunManager {
       mkdirSync(join(this.boardDir, "runs"), { recursive: true });
       writeFileSync(join(this.boardDir, "runs", `${state.id}.json`), `${JSON.stringify(state, null, 2)}\n`);
     } catch {
-      // Speichern ist best effort
+      // saving is best effort
     }
   }
 
-  /** Ausstehende Speicherungen sofort schreiben (beim Beenden) */
+  /** Write pending saves immediately (on quit) */
   flush(): void {
     for (const [id, timer] of this.persistTimers) {
       clearTimeout(timer);
@@ -211,7 +211,7 @@ export class RunManager {
 
   listWorkflows(): WorkflowInfo[] {
     const result: WorkflowInfo[] = [];
-    // Dateinamen ohne Endung aus dem Repo; gleichnamige Beispiele werden ausgeblendet
+    // File names without extension from the repo; examples with the same name are hidden
     const repoNames = new Set<string>();
     const stem = (file: string) => file.replace(/\.(fabro|dot)$/, "");
     const scan = (dir: string, bundled: boolean) => {
@@ -236,12 +236,12 @@ export class RunManager {
     return result;
   }
 
-  // ---------------------------------------------------------------- Runs anlegen und steuern
+  // ---------------------------------------------------------------- Creating and controlling runs
 
   async createRun(workflowPath: string, title: string, inputs: Record<string, string>): Promise<RunState> {
     const load = loadWorkflowFile(workflowPath);
     if (!load.workflow || load.diagnostics.some((d) => d.level === "error")) {
-      throw new Error(`Workflow ungültig: ${load.diagnostics.filter((d) => d.level === "error").map((d) => d.message).join("; ")}`);
+      throw new Error(`Invalid workflow: ${load.diagnostics.filter((d) => d.level === "error").map((d) => d.message).join("; ")}`);
     }
     const workflow = load.workflow;
     this.ensureBoardDirs();
@@ -251,7 +251,7 @@ export class RunManager {
     let worktree = this.repo;
     let baseBranch = "main";
     if (!this.options.noGit) {
-      if (!(await gitOps.hasCommits(this.repo))) throw new Error("Das Repo hat noch keinen Commit; bitte zuerst einen Ausgangs-Commit anlegen");
+      if (!(await gitOps.hasCommits(this.repo))) throw new Error("The repo has no commit yet; please create an initial commit first");
       baseBranch = await gitOps.currentBranch(this.repo);
       worktree = gitOps.worktreePathFor(this.repo, id);
       await gitOps.createWorktree(this.repo, worktree, branch, baseBranch);
@@ -275,21 +275,21 @@ export class RunManager {
     return state;
   }
 
-  /** Kann dieser Run fortgesetzt werden? Gibt sonst den Grund zurück */
+  /** Can this run be resumed? Otherwise returns the reason */
   resumeBlocker(id: string): string | undefined {
     const run = this.runs.get(id);
-    if (!run) return "Run nicht gefunden";
+    if (!run) return "Run not found";
     const s = run.state;
-    if (s.status !== "interrupted" && s.status !== "cancelled") return "Nur unterbrochene oder abgebrochene Runs lassen sich fortsetzen";
-    if (!s.currentNode) return "Der Run hat noch keinen Knoten erreicht";
-    if (!this.options.noGit && !existsSync(s.worktree)) return `Der Worktree ${s.worktree} existiert nicht mehr`;
-    if (!existsSync(s.workflowPath)) return `Die Workflow-Datei ${s.workflowPath} existiert nicht mehr`;
+    if (s.status !== "interrupted" && s.status !== "cancelled") return "Only interrupted or cancelled runs can be resumed";
+    if (!s.currentNode) return "The run has not reached a node yet";
+    if (!this.options.noGit && !existsSync(s.worktree)) return `The worktree ${s.worktree} no longer exists`;
+    if (!existsSync(s.workflowPath)) return `The workflow file ${s.workflowPath} no longer exists`;
     return undefined;
   }
 
   /**
-   * Unterbrochenen oder abgebrochenen Run am aktuellen Knoten fortsetzen. Der Workflow wird neu
-   * geladen; Änderungen daran gelten also ab hier.
+   * Resume an interrupted or cancelled run at the current node. The workflow is reloaded,
+   * so changes to it apply from here on.
    */
   resume(id: string): void {
     const blocker = this.resumeBlocker(id);
@@ -297,13 +297,13 @@ export class RunManager {
     const run = this.runs.get(id)!;
     const load = loadWorkflowFile(run.state.workflowPath);
     if (!load.workflow || load.diagnostics.some((d) => d.level === "error")) {
-      throw new Error(`Workflow ungültig: ${load.diagnostics.filter((d) => d.level === "error").map((d) => d.message).join("; ")}`);
+      throw new Error(`Invalid workflow: ${load.diagnostics.filter((d) => d.level === "error").map((d) => d.message).join("; ")}`);
     }
     this.ensureBoardDirs();
     this.startRunner(run, load.workflow);
   }
 
-  /** Runner für einen Run starten und mit Persistenz, Diff und Log verbinden */
+  /** Start the runner for a run and connect it to persistence, diff and log */
   private startRunner(managed: ManagedRun, workflow: Workflow): void {
     const state = managed.state;
     const executors = this.options.executors?.(state) ?? createLocalExecutors({
@@ -333,7 +333,7 @@ export class RunManager {
     });
   }
 
-  /** Unterbrochene Runs, die sich fortsetzen lassen (für die Rückfrage beim Start) */
+  /** Interrupted runs that can be resumed (for the prompt on start) */
   resumable(): RunState[] {
     return this.list().filter((s) => s.status === "interrupted" && this.resumeBlocker(s.id) === undefined);
   }
@@ -355,7 +355,7 @@ export class RunManager {
       state.diff = await gitOps.diffStat(state.worktree, state.baseBranch);
       this.notify();
     } catch {
-      // Worktree evtl. schon entfernt
+      // worktree may already be removed
     }
   }
 
@@ -380,7 +380,7 @@ export class RunManager {
     await this.runs.get(id)?.runner?.cancel();
   }
 
-  /** Weicher Stopp: nach der laufenden Version aufhören */
+  /** Soft stop: stop after the current version */
   requestStop(id: string): boolean {
     const run = this.runs.get(id);
     if (!run?.runner || (run.state.status !== "running" && run.state.status !== "waiting")) return false;
@@ -388,13 +388,13 @@ export class RunManager {
     return true;
   }
 
-  /** Zeitbudget ändern: absolut ("30m") oder relativ ("+15m", "-5m") */
+  /** Change the time budget: absolute ("30m") or relative ("+15m", "-5m") */
   setBudget(id: string, spec: string): number {
     const run = this.runs.get(id);
-    if (!run) throw new Error("Run nicht gefunden");
+    if (!run) throw new Error("Run not found");
     const m = /^\s*([+-]?)\s*(.+)$/.exec(spec);
     const amount = m ? parseDuration(m[2]) : undefined;
-    if (amount === undefined) throw new Error(`"${spec}" ist keine Dauer (z. B. 30m, +15m, 1h)`);
+    if (amount === undefined) throw new Error(`"${spec}" is not a duration (e.g. 30m, +15m, 1h)`);
     const sign = m![1];
     const current = run.state.budgetMs ?? 0;
     const next = Math.max(60_000, sign === "+" ? current + amount : sign === "-" ? current - amount : amount);
@@ -408,15 +408,15 @@ export class RunManager {
   async diff(id: string): Promise<string> {
     const run = this.runs.get(id);
     if (!run) return "";
-    if (this.options.noGit) return "(Demo: kein git)";
-    if (!existsSync(run.state.worktree)) return "(Worktree existiert nicht mehr)";
+    if (this.options.noGit) return "(demo: no git)";
+    if (!existsSync(run.state.worktree)) return "(worktree no longer exists)";
     return gitOps.diffText(run.state.worktree, run.state.baseBranch);
   }
 
-  /** Run-Branch in den Basis-Branch mergen und Worktree samt Branch entfernen */
+  /** Merge the run branch into the base branch and remove the worktree along with the branch */
   /**
-   * Was beim Mergen übernommen wird: bei Runs mit Versionen die letzte veröffentlichte Version
-   * (spätere, nicht veröffentlichte Arbeit bleibt außen vor), sonst der ganze Run-Branch.
+   * What gets merged: for runs with versions the last published version
+   * (later, unpublished work is left out), otherwise the whole run branch.
    */
   mergeTarget(id: string): { ref: string; label: string } | undefined {
     const s = this.runs.get(id)?.state;
@@ -425,25 +425,25 @@ export class RunManager {
     return last ? { ref: last.tag, label: `v${last.n} (${last.tag})` } : { ref: s.branch, label: s.branch };
   }
 
-  /** Mergen erlaubt? Erfolgreiche Runs immer, beendete Runs mit veröffentlichter Version auch */
+  /** Merge allowed? Successful runs always, finished runs with a published version too */
   mergeBlocker(id: string): string | undefined {
     const s = this.runs.get(id)?.state;
-    if (!s) return "Run nicht gefunden";
+    if (!s) return "Run not found";
     if (s.status === "succeeded") return undefined;
-    if (s.status === "running" || s.status === "waiting") return "Der Run läuft noch";
+    if (s.status === "running" || s.status === "waiting") return "The run is still active";
     if ((s.versions?.length ?? 0) > 0) return undefined;
-    return "Nur erfolgreich beendete Runs oder Runs mit veröffentlichter Version können gemergt werden";
+    return "Only successfully finished runs or runs with a published version can be merged";
   }
 
   async merge(id: string): Promise<void> {
     const run = this.runs.get(id);
-    if (!run) throw new Error("Run nicht gefunden");
+    if (!run) throw new Error("Run not found");
     const s = run.state;
     const blocker = this.mergeBlocker(id);
     if (blocker) throw new Error(blocker);
     const target = this.mergeTarget(id)!;
     if (!this.options.noGit) {
-      // ohne Versionen wird der ganze Branch übernommen, offene Änderungen also vorher committen
+      // without versions the whole branch is merged, so commit pending changes first
       if (!s.versions?.length && existsSync(s.worktree)) await gitOps.commitAll(s.worktree, `pi-board(${s.id}): Abschluss`);
       const what = s.versions?.length ? `, ${target.label}` : "";
       await gitOps.mergeRun(this.repo, target.ref, s.baseBranch, `pi-board: ${s.title} (${s.workflowName}, run ${s.id}${what})`);
@@ -455,23 +455,23 @@ export class RunManager {
     this.notify();
   }
 
-  /** Run verwerfen: Worktree und Branch löschen (nur für beendete Runs) */
+  /** Discard a run: delete worktree and branch (finished runs only) */
   async discard(id: string): Promise<void> {
     const run = this.runs.get(id);
     if (!run) return;
     const s = run.state;
-    if (s.status === "running" || s.status === "waiting") throw new Error("Laufende Runs zuerst abbrechen (x)");
+    if (s.status === "running" || s.status === "waiting") throw new Error("Cancel active runs first (x)");
     if (!this.options.noGit) {
       await gitOps.removeWorktree(this.repo, s.worktree, s.branch, true);
       await gitOps.deleteTags(this.repo, `run/${s.id}/`).catch(() => []);
     }
-    s.merged = true; // nicht mehr anzeigen
+    s.merged = true; // no longer shown
     this.persistNow(s);
     this.runs.delete(id);
     this.notify();
   }
 
-  /** Beim Beenden: laufende Runs abbrechen und als unterbrochen speichern */
+  /** On quit: cancel active runs and save them as interrupted */
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
     for (const timer of this.persistTimers.values()) clearTimeout(timer);

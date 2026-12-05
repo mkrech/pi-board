@@ -1,5 +1,5 @@
-// Die TUI-Anwendung: eine Komponente, die je nach Ansicht Board, Detail, Watch oder Diff zeichnet
-// und Dialoge darüberlegt. Gerendert wird mit pi-tui im Alternate Screen.
+// The TUI application: one component that draws board, detail, watch or diff depending on the view
+// and overlays dialogs. Rendered with pi-tui on the alternate screen.
 
 import { Input, type Component, type Focusable, type Terminal, type TUI, matchesKey } from "@earendil-works/pi-tui";
 import { homedir } from "node:os";
@@ -69,16 +69,16 @@ export class BoardApp implements Component, Focusable {
     this.tui.requestRender();
   }
 
-  // ---------------------------------------------------------------- Auswahl auf dem Board
+  // ---------------------------------------------------------------- Selection on the board
 
   private grouped() {
     return groupRuns(this.manager.list(), this.filter);
   }
 
-  /** Auswahl gültig halten (Runs wandern zwischen Spalten) */
+  /** Keep the selection valid (runs move between columns) */
   private syncSelection(): void {
     const grouped = this.grouped();
-    // Beim Start die erste nicht leere Spalte wählen, solange der Nutzer noch nicht navigiert hat
+    // On start, select the first non-empty column as long as the user has not navigated yet
     if (!this.navigated && !this.selectedId) {
       const first = COLUMNS.findIndex((col) => grouped[col.id].length > 0);
       if (first !== -1) this.selectedColumn = first;
@@ -117,7 +117,7 @@ export class BoardApp implements Component, Focusable {
     return this.view.runId;
   }
 
-  // ---------------------------------------------------------------- Aktionen
+  // ---------------------------------------------------------------- Actions
 
   private openNewRun(): void {
     const workflows = this.manager.listWorkflows();
@@ -130,7 +130,7 @@ export class BoardApp implements Component, Focusable {
             this.dialog = undefined;
             this.selectedId = state.id;
             this.selectedColumn = 0;
-            this.notify(`Run ${state.id} gestartet: ${state.title}`);
+            this.notify(`Run ${state.id} started: ${state.title}`);
           } catch (err) {
             dialog.setError((err as Error).message);
           }
@@ -148,7 +148,7 @@ export class BoardApp implements Component, Focusable {
     const run = runId ? this.manager.get(runId)?.state : undefined;
     if (!run) return;
     if (!run.pending) {
-      this.notify("Dieser Run wartet gerade auf keine Antwort");
+      this.notify("This run is not waiting for an answer");
       return;
     }
     const question = run.pending;
@@ -157,7 +157,7 @@ export class BoardApp implements Component, Focusable {
       question,
       (answer) => {
         this.dialog = undefined;
-        if (!this.manager.answer(run.id, answer)) this.notify("Die Frage ist nicht mehr offen", "error");
+        if (!this.manager.answer(run.id, answer)) this.notify("The question is no longer open", "error");
         this.tui.requestRender();
       },
       () => {
@@ -182,7 +182,7 @@ export class BoardApp implements Component, Focusable {
     if (!runId) return;
     await this.attempt(async () => {
       const text = await this.manager.diff(runId);
-      const lines = sanitize(text || "(keine Änderungen)").split("\n");
+      const lines = sanitize(text || "(no changes)").split("\n");
       this.view = { kind: "diff", runId, lines, scroll: 0 };
     });
   }
@@ -197,15 +197,15 @@ export class BoardApp implements Component, Focusable {
     }
     const target = this.manager.mergeTarget(run.id)!;
     const note = run.versions?.length
-      ? ` Übernommen wird die letzte veröffentlichte Version ${target.label}; spätere, nicht veröffentlichte Änderungen nicht.`
+      ? ` The last published version ${target.label} is merged; later, unpublished changes are not.`
       : "";
     this.dialog = new ConfirmDialog(
-      "Mergen",
-      `${target.label} mit --no-ff in ${run.baseBranch} mergen und den Worktree ${run.worktree} entfernen?${note}`,
+      "Merge",
+      `Merge ${target.label} into ${run.baseBranch} with --no-ff and remove the worktree ${run.worktree}?${note}`,
       () => {
         this.dialog = undefined;
         if (this.view.kind !== "board") this.view = { kind: "board" };
-        void this.attempt(() => this.manager.merge(run.id), `${target.label} in ${run.baseBranch} gemergt`);
+        void this.attempt(() => this.manager.merge(run.id), `${target.label} merged into ${run.baseBranch}`);
       },
       () => {
         this.dialog = undefined;
@@ -217,16 +217,16 @@ export class BoardApp implements Component, Focusable {
     const run = runId ? this.manager.get(runId)?.state : undefined;
     if (!run) return;
     if (run.status === "running" || run.status === "waiting") {
-      this.notify("Laufende Runs zuerst mit x abbrechen", "error");
+      this.notify("Cancel active runs with x first", "error");
       return;
     }
     this.dialog = new ConfirmDialog(
-      "Verwerfen",
-      `Run ${run.id} verwerfen? Worktree ${run.worktree} und Branch ${run.branch} werden gelöscht. Das lässt sich nicht rückgängig machen.`,
+      "Discard",
+      `Discard run ${run.id}? Worktree ${run.worktree} and branch ${run.branch} will be deleted. This cannot be undone.`,
       () => {
         this.dialog = undefined;
         if (this.view.kind !== "board") this.view = { kind: "board" };
-        void this.attempt(() => this.manager.discard(run.id), `Run ${run.id} verworfen`);
+        void this.attempt(() => this.manager.discard(run.id), `Run ${run.id} discarded`);
       },
       () => {
         this.dialog = undefined;
@@ -239,11 +239,11 @@ export class BoardApp implements Component, Focusable {
     const run = runId ? this.manager.get(runId)?.state : undefined;
     if (!run || (run.status !== "running" && run.status !== "waiting")) return;
     this.dialog = new ConfirmDialog(
-      "Abbrechen",
-      `Run ${run.id} (${run.title}) abbrechen? pi wird gestoppt, der Worktree bleibt erhalten.`,
+      "Cancel",
+      `Cancel run ${run.id} (${run.title})? pi is stopped, the worktree is kept.`,
       () => {
         this.dialog = undefined;
-        void this.attempt(() => this.manager.cancel(run.id), `Run ${run.id} abgebrochen`);
+        void this.attempt(() => this.manager.cancel(run.id), `Run ${run.id} cancelled`);
       },
       () => {
         this.dialog = undefined;
@@ -261,37 +261,37 @@ export class BoardApp implements Component, Focusable {
       this.notify(blocker, "error");
       return;
     }
-    void this.attempt(async () => this.manager.resume(runId), `Run ${runId} fortgesetzt bei ${run.currentNode}`);
+    void this.attempt(async () => this.manager.resume(runId), `Run ${runId} resumed at ${run.currentNode}`);
   }
 
-  /** Weicher Stopp: laufende Version noch fertig machen */
+  /** Soft stop: finish the current version first */
   private finishAfterVersion(runId: string | undefined): void {
     const run = runId ? this.manager.get(runId)?.state : undefined;
     if (!run) return;
     if (run.stopRequested) {
-      this.notify("Stopp ist schon angefordert");
+      this.notify("Stop already requested");
       return;
     }
     if (!this.manager.requestStop(run.id)) {
-      this.notify("Der Run läuft nicht", "error");
+      this.notify("The run is not running", "error");
       return;
     }
-    this.notify(`Run ${run.id}: Stopp nach der laufenden Version angefordert (sofort abbrechen: x)`);
+    this.notify(`Run ${run.id}: stop requested after the current version (cancel immediately: x)`);
   }
 
   private editBudget(runId: string | undefined): void {
     const run = runId ? this.manager.get(runId)?.state : undefined;
     if (!run) return;
-    const current = run.budgetMs !== undefined ? `${Math.round(run.budgetMs / 60_000)}m` : "kein Budget";
+    const current = run.budgetMs !== undefined ? `${Math.round(run.budgetMs / 60_000)}m` : "no budget";
     this.dialog = new InputDialog(
-      "Zeitbudget",
-      `Aktuell: ${current}. Neues Gesamtbudget (z. B. 45m, 2h) oder Änderung (+15m, -5m):`,
+      "Time budget",
+      `Current: ${current}. New total budget (e.g. 45m, 2h) or change (+15m, -5m):`,
       run.budgetMs !== undefined ? "+15m" : "30m",
       (value) => {
         try {
           const ms = this.manager.setBudget(run.id, value);
           this.dialog = undefined;
-          this.notify(`Run ${run.id}: Budget ${Math.round(ms / 60_000)} Min`);
+          this.notify(`Run ${run.id}: budget ${Math.round(ms / 60_000)} min`);
           return undefined;
         } catch (err) {
           return (err as Error).message;
@@ -303,14 +303,14 @@ export class BoardApp implements Component, Focusable {
     );
   }
 
-  /** Beim Start: unterbrochene Runs zum Fortsetzen anbieten */
+  /** On start: offer to resume interrupted runs */
   offerResume(): void {
     const runs = this.manager.resumable();
     if (runs.length === 0) return;
-    const list = runs.map((r) => `• ${r.id} ${r.title.slice(0, 50)} (bei ${r.currentNode})`).join("\n");
+    const list = runs.map((r) => `• ${r.id} ${r.title.slice(0, 50)} (at ${r.currentNode})`).join("\n");
     this.dialog = new ConfirmDialog(
-      "Unterbrochene Runs",
-      `${runs.length} Run(s) wurden beim letzten Beenden unterbrochen:\n${list}\n\nJetzt fortsetzen? Einzeln geht es später mit r auf der Karte.`,
+      "Interrupted runs",
+      `${runs.length} run(s) were interrupted when pi-board last quit:\n${list}\n\nResume now? You can resume them individually later with r on the card.`,
       () => {
         this.dialog = undefined;
         for (const r of runs) {
@@ -337,8 +337,8 @@ export class BoardApp implements Component, Focusable {
       return;
     }
     this.dialog = new ConfirmDialog(
-      "Beenden",
-      `${active} Run(s) laufen noch. Beim Beenden werden sie abgebrochen und als unterbrochen gespeichert. Worktrees bleiben erhalten.`,
+      "Quit",
+      `${active} run(s) are still active. Quitting cancels them and saves them as interrupted. Worktrees are kept.`,
       () => this.onQuit(),
       () => {
         this.dialog = undefined;
@@ -347,7 +347,7 @@ export class BoardApp implements Component, Focusable {
     );
   }
 
-  // ---------------------------------------------------------------- Eingabe
+  // ---------------------------------------------------------------- Input
 
   handleInput(data: string): void {
     if (matchesKey(data, "ctrl+c")) {
@@ -487,12 +487,12 @@ export class BoardApp implements Component, Focusable {
       const text = this.steerInput.getValue().trim();
       if (!text) return;
       if (!this.manager.canSteer(view.runId)) {
-        this.notify("Gerade läuft keine Agent-Stage, die man steuern kann", "error");
+        this.notify("No agent stage is running that can be steered", "error");
         return;
       }
       this.steerInput.setValue("");
       const label = view.mode === "steer" ? "Steer" : "Follow-up";
-      void this.attempt(() => this.manager.steer(view.runId, text, view.mode), `${label} gesendet`);
+      void this.attempt(() => this.manager.steer(view.runId, text, view.mode), `${label} sent`);
     } else {
       this.steerInput.handleInput(data);
     }
@@ -513,7 +513,7 @@ export class BoardApp implements Component, Focusable {
     else if (matchesKey(data, "end") || data === "G") view.scroll = view.lines.length;
   }
 
-  // ---------------------------------------------------------------- Zeichnen
+  // ---------------------------------------------------------------- Rendering
 
   render(width: number): string[] {
     const height = Math.max(10, this.terminal.rows);
@@ -527,7 +527,7 @@ export class BoardApp implements Component, Focusable {
           selectedColumn: this.selectedColumn,
           filter: this.filter,
           filterActive: this.filterActive,
-          repoLabel: this.demo ? "simulierte Runs, kein pi, keine Tokens" : this.manager.repo.replace(homedir(), "~"),
+          repoLabel: this.demo ? "simulated runs, no pi, no tokens" : this.manager.repo.replace(homedir(), "~"),
           now,
           demo: this.demo,
           ...(this.selectedId ? { selectedId: this.selectedId } : {}),
@@ -601,7 +601,7 @@ export class BoardApp implements Component, Focusable {
   private renderDiff(view: Extract<View, { kind: "diff" }>, width: number, height: number): string[] {
     const run = this.manager.get(view.runId)?.state;
     const out: string[] = [];
-    out.push(spread(` ${c.gray("←")} Diff ${c.cyan(run?.branch ?? "")} ${c.gray(`gegen ${run?.baseBranch ?? ""}`)}`, c.gray(`${view.lines.length} Zeilen `), width));
+    out.push(spread(` ${c.gray("←")} Diff ${c.cyan(run?.branch ?? "")} ${c.gray(`against ${run?.baseBranch ?? ""}`)}`, c.gray(`${view.lines.length} lines `), width));
     out.push(c.darkGray("─".repeat(width)));
     const body = height - 3;
     const wrapped = view.lines.flatMap((l) => (l === "" ? [""] : wrapText(l, width - 1)));
@@ -619,7 +619,7 @@ export class BoardApp implements Component, Focusable {
       out.push(fit(` ${colored}`, width));
     }
     while (out.length < height - 1) out.push("");
-    out.push(fit(c.gray(" ↑↓ PgUp PgDn scrollen  g/G Anfang/Ende  esc zurück"), width));
+    out.push(fit(c.gray(" ↑↓ PgUp PgDn scroll  g/G top/bottom  esc back"), width));
     return out.map((l) => fit(l, width));
   }
 }

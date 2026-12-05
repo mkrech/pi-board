@@ -1,266 +1,266 @@
-# Ideen für spätere Ausbaustufen
+# Ideas for later stages
 
-Gesammelte Ideen, noch nicht umgesetzt. Reihenfolge ohne Priorität.
+Collected ideas, not yet implemented. Order without priority.
 
-Fabro beschreibt sein Modell als *dark software factory*: der Mensch definiert Specs, Gates und Verifikation, die Fabrik übernimmt den Rest. Die folgenden Ausbaustufen – Server, Environments und Sandboxen – sind Schritte dorthin: weg vom lokalen Prozess der TUI, hin zu Runs, die unbeaufsichtigt und isoliert weiterlaufen.
+Fabro describes its model as a *dark software factory*: humans define specs, gates and verification, the factory handles the rest. The following stages – server, environments and sandboxes – are steps toward that: away from the local process of the TUI, toward runs that keep running unattended and isolated.
 
-## pi-board als Server
+## pi-board as a server
 
-Heute leben die Runs im Prozess der TUI: Beendest du pi-board, enden auch die pi-Prozesse.
+Today the runs live in the process of the TUI: if you quit pi-board, the pi processes end too.
 
-### Übergangslösung (ohne Code-Änderung)
+### Stopgap (without code changes)
 
-pi-board in einem herdr-Pane laufen lassen. Die Pane-Prozesse gehören dem herdr-Server, nicht dem Terminalfenster; Runs laufen also weiter, wenn die herdr-Oberfläche geschlossen wird, und sind beim nächsten `herdr` wieder da.
+Run pi-board in a herdr pane. The pane processes belong to the herdr server, not the terminal window; runs therefore keep running when the herdr UI is closed, and are back on the next `herdr`.
 
-Einfach: in herdr einen Tab oder Pane öffnen und dort starten:
+Simple: open a tab or pane in herdr and start it there:
 
 ```bash
 node bin/pi-board.ts ~/projects/_work/code/demos/calculator-test
 ```
 
-Per CLI aus einem herdr-Pane heraus (Pane rechts daneben, Fokus bleibt):
+Via the CLI from within a herdr pane (pane to the right, focus stays):
 
 ```bash
-herdr pane split --current --direction right --cwd "$PWD" --no-focus   # liefert .result.pane.pane_id
+herdr pane split --current --direction right --cwd "$PWD" --no-focus   # returns .result.pane.pane_id
 herdr pane run <pane-id> "node bin/pi-board.ts ~/projects/_work/code/demos/calculator-test"
 ```
 
-Vorteile gegenüber tmux:
+Advantages over tmux:
 
-- pi-board steht neben pi, pier und den anderen Agent-Panes im selben Workspace
-- auf einem anderen Rechner über ein gespeichertes SSH-Profil erreichbar (`herdr --machine <profil> …`)
-- `herdr pane read <pane-id>` kann den Board-Inhalt auslesen, z. B. für Skripte oder einen Agenten
+- pi-board stands next to pi, pier and the other agent panes in the same workspace
+- reachable on another machine via a saved SSH profile (`herdr --machine <profile> …`)
+- `herdr pane read <pane-id>` can read out the board content, e.g. for scripts or an agent
 
-Die genaue Syntax gegen `herdr --help` bzw. `herdr pane` der installierten Version prüfen.
+Check the exact syntax against `herdr --help` or `herdr pane` of the installed version.
 
-Grenzen: Das Board ist weiterhin eine einzelne TUI; mehrere unabhängige Clients oder eine Web-Ansicht gibt es erst mit dem Server.
+Limits: the board is still a single TUI; multiple independent clients or a web view only come with the server.
 
-### Idee: herdr als Server, Board vom Client bedienen
+### Idea: herdr as server, operate the board from the client
 
-Ohne Code-Änderung an pi-board: herdr läuft als Server auf einem Rechner mit Repos, git, pi und Provider-Login; pi-board läuft dort in einem Pane. Vom Laptop verbindet sich ein herdr-Client über ein gespeichertes SSH-Profil.
+Without code changes to pi-board: herdr runs as a server on a machine with repos, git, pi and provider login; pi-board runs there in a pane. A herdr client connects from the laptop via a saved SSH profile.
 
 ```
-Rechner A (Server)                         Laptop (Client)
+Computer A (server)                        Laptop (client)
 ┌──────────────────────────────┐   SSH    ┌──────────────────┐
-│ herdr-Server                 │ ◄──────► │ herdr-Client     │
-│  └ Pane: pi-board            │          │  (SSH-Profil)    │
-│      └ pi-Prozesse, Worktrees│          └──────────────────┘
-│ Repos, git, pi + Login       │
+│ herdr server                 │ ◄──────► │ herdr client     │
+│  └ Pane: pi-board            │          │  (SSH profile)   │
+│      └ pi + worktrees        │          └──────────────────┘
+│ Repos, git, pi + login       │
 └──────────────────────────────┘
 ```
 
-Vorteile:
+Advantages:
 
-- sofort nutzbar, keine Programmierung
-- Zugang über SSH, keine eigene API mit Token
-- Runs laufen weiter, wenn der Laptop zugeklappt wird
-- pi, pier und Board im selben Workspace auf A
+- usable immediately, no programming
+- access via SSH, no own API with token
+- runs keep running when the laptop is closed
+- pi, pier and board in the same workspace on A
 
-Grenzen:
+Limits:
 
-- nur Bildschirmzugriff: keine Web-Ansicht, keine Benachrichtigungen bei offenen Gates, kein Board über mehrere Repos
-- weiterhin nur ein pi-board pro Repo (mehrere herdr-Clients auf dasselbe Pane sind in Ordnung)
-- herdr-Server muss auf A laufen, kompatible herdr-Versionen auf beiden Seiten; Einrichtung laut `herdr machine --help` (noch nicht getestet)
-- Rechner A muss für interne Repos freigegeben sein
+- screen access only: no web view, no notifications for open gates, no board across multiple repos
+- still only one pi-board per repo (multiple herdr clients on the same pane are fine)
+- the herdr server must run on A, compatible herdr versions on both sides; setup per `herdr machine --help` (not yet tested)
+- machine A must be approved for internal repos
 
-Damit ist dies der Weg für jetzt; der eigene Daemon unten lohnt sich erst für Web-Ansicht, Benachrichtigungen oder mehrere Repos.
+So this is the way for now; the own daemon below only pays off for a web view, notifications or multiple repos.
 
-### Idee: pi-board als Agent in herdr anzeigen
+### Idea: show pi-board as an agent in herdr
 
-Beobachtung: Läuft pi-board in einem herdr-Pane, erscheint es nicht (oder nur flackernd als „pi · idle“) in herdrs Agents-Liste, obwohl Runs arbeiten. Vermutete Ursache: im Pane läuft `node bin/pi-board.ts`, kein von herdr erkannter Agent; die pi-Prozesse der Runs sind Hintergrund-Kindprozesse an Pipes (RPC), ohne eigene Oberfläche, und werden pro Stage geöffnet und geschlossen. Die Erkennung von herdr ist nicht geprüft.
+Observation: if pi-board runs in a herdr pane, it does not appear (or only flickers as "pi · idle") in herdr's agent list, even though runs are working. Suspected cause: `node bin/pi-board.ts` runs in the pane, not an agent recognized by herdr; the pi processes of the runs are background child processes on pipes (RPC), without their own UI, and are opened and closed per stage. herdr's detection has not been checked.
 
-Geprüft (herdr 0.9.5, [Integrations-Doku](https://github.com/herdrdev/herdr/blob/master/docs/versions/0.8.0/website/src/content/docs/integrations.mdx)): herdr unterstützt eigene Agenten ausdrücklich („Integrate your own agent“), ohne dass sie in herdr eingebaut sein müssen. Ein Prozess im Pane erbt `HERDR_ENV`, `HERDR_PANE_ID`, `HERDR_BIN_PATH` und `HERDR_SOCKET_PATH` und meldet seinen Zustand selbst:
+Checked (herdr 0.9.5, [integration docs](https://github.com/herdrdev/herdr/blob/master/docs/versions/0.8.0/website/src/content/docs/integrations.mdx)): herdr explicitly supports custom agents ("Integrate your own agent") without them having to be built into herdr. A process in the pane inherits `HERDR_ENV`, `HERDR_PANE_ID`, `HERDR_BIN_PATH` and `HERDR_SOCKET_PATH` and reports its state itself:
 
 ```bash
 "$HERDR_BIN_PATH" pane report-agent "$HERDR_PANE_ID" --source custom:pi-board --agent pi-board \
   --state working|idle|blocked [--message "…"] [--seq N]
 "$HERDR_BIN_PATH" pane report-metadata "$HERDR_PANE_ID" --source custom:pi-board --agent pi-board \
-  --title "pi-board · calculator-test" --token summary="2 laufend · 1 wartet"
-"$HERDR_BIN_PATH" pane release-agent "$HERDR_PANE_ID" --source custom:pi-board --agent pi-board   # beim Beenden
-"$HERDR_BIN_PATH" notification show "Gate offen" --body "Plan annehmen?" --sound request
+  --title "pi-board · calculator-test" --token summary="2 running · 1 waiting"
+"$HERDR_BIN_PATH" pane release-agent "$HERDR_PANE_ID" --source custom:pi-board --agent pi-board   # on exit
+"$HERDR_BIN_PATH" notification show "Gate open" --body "Accept plan?" --sound request
 ```
 
-Direkt über den Socket geht es auch (`pane.report_agent`, `pane.report_agent_session`, `pane.release_agent`). Damit wird pi-board selbst zur Statusquelle des Panes, wie die Integrationen von OMP, OpenCode oder Kimi.
+It also works directly via the socket (`pane.report_agent`, `pane.report_agent_session`, `pane.release_agent`). This makes pi-board itself the status source of the pane, like the integrations of OMP, OpenCode or Kimi.
 
-Umsetzung in pi-board (klein, ein Modul `src/board/herdr.ts`):
+Implementation in pi-board (small, one module `src/board/herdr.ts`):
 
-- [ ] nur aktiv, wenn `HERDR_ENV=1` und die Variablen gesetzt sind; sonst no-op, Fehler nie fatal
-- [ ] Zustand aus allen Runs ableiten: ein Gate oder pi-Dialog offen → `blocked` mit `--message` (Run und Frage); sonst ein Run läuft → `working`; sonst `idle`
-- [ ] nur bei Änderung melden, mit steigendem `--seq`
-- [ ] `report-metadata`: Titel mit Repo, Token `summary` mit „n laufend · n warten“
-- [ ] Benachrichtigung bei neuem offenen Gate und bei fertigem Run (`--sound request` bzw. `done`), abschaltbar
-- [ ] beim Beenden `release-agent`
-- [ ] Kind-Prozesse (pi, Checks) ohne `HERDR_*`-Variablen starten: Sonst würde eine später installierte herdr-pi-Integration (`herdr integration install pi`) in jedem Run-pi dieselbe Pane als eigenen Agenten melden und pi-boards Status überschreiben
-- [ ] Prüfen mit `herdr agent list`, `herdr agent get "$HERDR_PANE_ID"`, `herdr agent explain <pane> --json` (volle Statushoheit zeigt sich dort)
+- [ ] only active when `HERDR_ENV=1` and the variables are set; otherwise no-op, errors never fatal
+- [ ] derive state from all runs: a gate or pi dialog open → `blocked` with `--message` (run and question); otherwise a run working → `working`; otherwise `idle`
+- [ ] report only on change, with increasing `--seq`
+- [ ] `report-metadata`: title with repo, token `summary` with "n running · n waiting"
+- [ ] notification on a newly opened gate and on a finished run (`--sound request` or `done`), switchable
+- [ ] `release-agent` on exit
+- [ ] start child processes (pi, checks) without `HERDR_*` variables: otherwise a later-installed herdr-pi integration (`herdr integration install pi`) would report the same pane as its own agent in every run-pi and overwrite pi-board's status
+- [ ] check with `herdr agent list`, `herdr agent get "$HERDR_PANE_ID"`, `herdr agent explain <pane> --json` (full status authority shows there)
 
-Stand bei dir: `herdr integration status` meldet die pi-Integration als nicht installiert; Claude Code und Copilot sind „outdated“.
+Your state: `herdr integration status` reports the pi integration as not installed; Claude Code and Copilot are "outdated".
 
-Fallback ohne herdr: Fenstertitel per OSC setzen, z. B. `pi-board · 1 laufend · 1 wartet`.
+Fallback without herdr: set the window title via OSC, e.g. `pi-board · 1 running · 1 waiting`.
 
-### Idee: Daemon und TUI als Client
+### Idea: daemon and TUI as client
 
-| Teil | Aufgabe |
+| Part | Task |
 |---|---|
-| `pi-board serve` | RunManager, Runner, pi-Prozesse und Zustand. Läuft dauerhaft, pro Repo oder für mehrere Repos |
-| lokale API | Unix-Socket oder HTTP auf `127.0.0.1`, Events per SSE oder WebSocket |
-| `pi-board` (TUI) | verbindet sich nur noch und zeigt an |
+| `pi-board serve` | RunManager, runner, pi processes and state. Runs permanently, per repo or for several repos |
+| local API | Unix socket or HTTP on `127.0.0.1`, events via SSE or WebSocket |
+| `pi-board` (TUI) | only connects and displays |
 
-Nutzen:
+Benefits:
 
-- Runs überleben das Schließen der TUI
-- mehrere Clients gleichzeitig (mehrere Terminals, später eine Web-Oberfläche wie bei Fabro)
-- eine Instanz pro Repo, damit zugleich die fehlende Sperre gegen zwei Boards auf demselben Repo
-- ein Board über mehrere Repos
-- Gates von unterwegs beantworten (über SSH-Tunnel)
+- runs survive closing the TUI
+- multiple clients at once (several terminals, later a web UI like Fabro)
+- one instance per repo, which also provides the missing lock against two boards on the same repo
+- one board across several repos
+- answer gates remotely (via SSH tunnel)
 
-Ansatz: Der `RunManager` hat schon `list`, `get`, `createRun`, `answer`, `steer`, `cancel`, `merge`, `discard`, `diff` und `subscribe`. Das entspricht weitgehend den API-Endpunkten. Neu wären die Server-Schicht, ein Client für die TUI und das Streamen der Logs. Geschätzt ein bis zwei Tage.
+Approach: the `RunManager` already has `list`, `get`, `createRun`, `answer`, `steer`, `cancel`, `merge`, `discard`, `diff` and `subscribe`. This largely matches the API endpoints. New would be the server layer, a client for the TUI and streaming the logs. Estimated one to two days.
 
-Sicherheit:
+Security:
 
-- Die API kann pi starten, Shell-Kommandos aus Workflows ausführen und mergen. Wer sie erreicht, kann Code auf dem Rechner ausführen.
-- Nur Unix-Socket oder `127.0.0.1`, Zugriff von außen per SSH-Tunnel
-- Bei HTTP zusätzlich ein Token
-- Nicht offen ins Netz stellen; bei internen Repos nur auf freigegebenen Rechnern betreiben
+- the API can start pi, run shell commands from workflows and merge. Whoever reaches it can execute code on the machine.
+- only Unix socket or `127.0.0.1`, access from outside via SSH tunnel
+- with HTTP additionally a token
+- do not expose it openly to the network; for internal repos only operate on approved machines
 
-## Environments und Sandboxen (nach Fabro-Vorbild)
+## Environments and sandboxes (modeled on Fabro)
 
-Heute läuft jeder Run ohne Isolation in einem Worktree auf dem Host (entspricht Fabros `local`). pi und Command-Knoten haben die Rechte des Benutzers.
+Today every run runs without isolation in a worktree on the host (corresponds to Fabro's `local`). pi and command nodes have the user's permissions.
 
-### Vorbild Fabro
+### Fabro as a model
 
-Fabro trennt **Environment** (benannte Konfiguration: Provider, Image, Ressourcen, Netzwerk, Lebensdauer, Umgebungsvariablen) von **Sandbox** (die konkrete Instanz pro Run), siehe [Fabro Environments](https://docs.fabro.sh/execution/environments.md).
+Fabro separates **environment** (named configuration: provider, image, resources, network, lifetime, environment variables) from **sandbox** (the concrete instance per run), see [Fabro Environments](https://docs.fabro.sh/execution/environments.md).
 
-| Provider | Isolation | Netzwerk |
+| Provider | Isolation | Network |
 |---|---|---|
-| `local` | keine, nur für vertrauenswürdige Workflows | nur `allow_all`; Sperren ist ein Fehler |
-| `docker` | Container | `allow_all` oder `block` |
-| `daytona` | Cloud-Sandbox | zusätzlich `cidr_allow_list` |
+| `local` | none, only for trusted workflows | only `allow_all`; blocking is an error |
+| `docker` | container | `allow_all` or `block` |
+| `daytona` | cloud sandbox | additionally `cidr_allow_list` |
 
-Wichtiges Prinzip: Kann ein Provider eine Netzwerkregel nicht durchsetzen, bricht der Run mit Fehler ab, statt ungeschützt zu starten. Secrets werden erst kurz vor dem Start eingesetzt und nicht gespeichert.
+Important principle: if a provider cannot enforce a network rule, the run aborts with an error instead of starting unprotected. Secrets are injected only shortly before the start and not stored.
 
-### Idee für pi-board
+### Idea for pi-board
 
-Environment pro Repo oder Workflow, z. B. `.board/environments.toml` oder als Graph-Attribut:
+Environment per repo or workflow, e.g. `.board/environments.toml` or as a graph attribute:
 
-| Environment | Umsetzung | Grenze |
+| Environment | Implementation | Limit |
 |---|---|---|
-| `local` | wie heute | keine |
-| `vm` | pi-board und Runs laufen in einer eigenen VM (Lima, Tart, UTM), Zugriff per herdr | VM gegenüber dem Host, Runs untereinander nur per Worktree |
-| `box` | eine microVM pro Run; Worktree eingebunden oder geklont; `pi --mode rpc` und Checks per `exec` | eigener Kernel pro Run |
+| `local` | as today | none |
+| `vm` | pi-board and runs run in their own VM (Lima, Tart, UTM), access via herdr | VM against the host, runs among each other only via worktree |
+| `box` | one microVM per run; worktree mounted or cloned; `pi --mode rpc` and checks via `exec` | own kernel per run |
 
-Für `box` braucht pi-board nur einen Wrapper für das pi-Kommando (`--pi`) und einen für Command-Knoten (`runShell`), solange der Wrapper stdin/stdout für RPC durchreicht. git (Commit, Merge, Push) bleibt auf dem Host, also keine SSH-Keys in der Sandbox.
+For `box`, pi-board only needs a wrapper for the pi command (`--pi`) and one for command nodes (`runShell`), as long as the wrapper passes stdin/stdout through for RPC. git (commit, merge, push) stays on the host, so no SSH keys in the sandbox.
 
-### Bewertete Optionen
+### Evaluated options
 
-| Option | Art | Netzwerkregeln | Mac | Einschätzung |
+| Option | Type | Network rules | Mac | Assessment |
 |---|---|---|---|---|
-| Docker | Container, gemeinsamer Kernel | an/aus | über VM | trennt Umgebungen, ist aber keine Sandbox |
-| Seatbelt (`sandbox-exec`) | Prozess-Sandbox | an/aus | ja | Schutz vor Unfällen, nicht vor gezielten Angriffen; von Apple als veraltet markiert |
-| Lima-VM | VM mit eigenem Kernel | Firewall in der VM | ja (`vz`), Linux (`qemu`/KVM) | einfachste starke Grenze; Standard-Mounts und Port-Weiterleitungen abschalten (`mounts: []`) |
-| [BoxLite](https://github.com/boxlite-ai/boxlite) | microVM pro Box, OCI-Images, ohne Daemon | an/aus | ja (Hypervisor.framework) | bester Kandidat für eine Box pro Run; TypeScript-Anbindung und stdio-Durchreichen prüfen |
-| Apple `container` | Container in eigener leichter VM | – | ab macOS 26 | Alternative zu BoxLite, ungeprüft |
-| [OpenShell](https://build.nvidia.com/playbooks/openshell/overview) (NVIDIA) | gehärteter Container (K3s in Docker) | **pro Ziel und Programm**, LLM-Routing | ja, mit Docker | liefert die fehlenden Netzwerkregeln; Alpha; RPC per stdin/stdout ungeklärt |
-| [Sandcastle](https://github.com/mattpocock/sandcastle) | Bibliothek für Seatbelt, bwrap, Docker, Cloud-microVMs | je Anbieter | ja | nutzt `pi -p` statt RPC, d. h. kein Steer und keine Gates; eher für Cloud-Sandboxen |
-| Firecracker, Kata, gVisor | microVM bzw. Userspace-Kernel | je nach Aufbau | nur Linux | auf einem Linux-Server die ausgereifteste Variante |
+| Docker | container, shared kernel | on/off | via VM | separates environments, but is not a sandbox |
+| Seatbelt (`sandbox-exec`) | process sandbox | on/off | yes | protection against accidents, not against targeted attacks; marked deprecated by Apple |
+| Lima VM | VM with its own kernel | firewall in the VM | yes (`vz`), Linux (`qemu`/KVM) | simplest strong boundary; disable default mounts and port forwarding (`mounts: []`) |
+| [BoxLite](https://github.com/boxlite-ai/boxlite) | microVM per box, OCI images, without daemon | on/off | yes (Hypervisor.framework) | best candidate for a box per run; check TypeScript binding and stdio passthrough |
+| Apple `container` | container in its own lightweight VM | – | from macOS 26 | alternative to BoxLite, untested |
+| [OpenShell](https://build.nvidia.com/playbooks/openshell/overview) (NVIDIA) | hardened container (K3s in Docker) | **per destination and program**, LLM routing | yes, with Docker | provides the missing network rules; alpha; RPC via stdin/stdout unclear |
+| [Sandcastle](https://github.com/mattpocock/sandcastle) | library for Seatbelt, bwrap, Docker, cloud microVMs | per provider | yes | uses `pi -p` instead of RPC, i.e. no steer and no gates; rather for cloud sandboxes |
+| Firecracker, Kata, gVisor | microVM or userspace kernel | depending on setup | Linux only | on a Linux server the most mature variant |
 
-### Was eine Sandbox nicht löst
+### What a sandbox does not solve
 
-- Datenabfluss übers Netz (pi braucht das LLM): nur Netzwerkregeln helfen
-- Missbrauch der Zugänge in der Sandbox: so wenig wie möglich hineinlegen, kein Push-Recht
-- Schaden im erlaubten Rahmen (Tests schwächen, Hintertüren): Review, Checks und Gates vor dem Merge
+- data leakage over the network (pi needs the LLM): only network rules help
+- misuse of the credentials in the sandbox: put as little in as possible, no push right
+- damage within the allowed scope (weakening tests, backdoors): review, checks and gates before the merge
 
-### Reihenfolge
+### Order
 
-1. Jetzt: Lima-VM mit herdr (eine Grenze für alle Runs)
-2. Danach: BoxLite pro Run in der VM, Handtest mit `pi --mode rpc` und `get_state` über stdin
-3. Bei Bedarf an Netzwerkregeln: OpenShell in der VM oder ein Egress-Proxy
+1. Now: Lima VM with herdr (one boundary for all runs)
+2. Then: BoxLite per run in the VM, manual test with `pi --mode rpc` and `get_state` over stdin
+3. If network rules are needed: OpenShell in the VM or an egress proxy
 
-## Andere Agenten über ACP (Kiro CLI, OpenCode, …)
+## Other agents via ACP (Kiro CLI, OpenCode, …)
 
-Heute ist pi der einzige Agent. Kiro und OpenCode können beide als [ACP](https://agentclientprotocol.com)-Agent laufen (JSON-RPC über stdin/stdout): `kiro-cli acp` ([Kiro-Doku](https://kiro.dev/docs/cli/acp/)), `opencode acp` ([OpenCode-Doku](https://opencode.ai/docs/cli/acp/)). Ein allgemeiner ACP-Ausführer würde beide und weitere ACP-Agenten abdecken (Gemini CLI, Claude Code bzw. Codex über Adapter).
+Today pi is the only agent. Kiro and OpenCode can both run as an [ACP](https://agentclientprotocol.com) agent (JSON-RPC over stdin/stdout): `kiro-cli acp` ([Kiro docs](https://kiro.dev/docs/cli/acp/)), `opencode acp` ([OpenCode docs](https://opencode.ai/docs/cli/acp/)). A general ACP runner would cover both and further ACP agents (Gemini CLI, Claude Code or Codex via adapters).
 
-Syntax wie bei Fabro (`backend`, `acp.command`), pro Graph oder Knoten:
+Syntax as in Fabro (`backend`, `acp.command`), per graph or node:
 
 ```dot
 graph [goal="{{ inputs.task }}", backend="acp", acp.command="kiro-cli acp"]
 review [prompt="…", backend="acp", acp.command="opencode acp"]
 ```
 
-Ohne `backend` bleibt pi der Standard. Heute lehnt die Validierung `backend="acp"` ab.
+Without `backend`, pi stays the default. Today the validation rejects `backend="acp"`.
 
-Zu bauen:
+To build:
 
-| Teil | Aufwand |
+| Part | Effort |
 |---|---|
-| ACP-Client: `initialize`, `session/new`, `session/prompt`, `session/update`, `session/cancel` (SDK `@agentclientprotocol/sdk`) | mittel |
-| `LlmSession` dafür (Schnittstelle in `src/engine/types.ts` ist schon agentenneutral) | gering |
-| Live-Log aus `session/update` (Text, Tool-Aufrufe, Dateiänderungen) | gering |
-| `session/request_permission` als Pending-Karte (wie pi-Extension-Dialoge) | gering |
-| Validierung, Doku, Tests mit einem Fake-ACP-Agenten | gering |
+| ACP client: `initialize`, `session/new`, `session/prompt`, `session/update`, `session/cancel` (SDK `@agentclientprotocol/sdk`) | medium |
+| `LlmSession` for it (the interface in `src/engine/types.ts` is already agent-neutral) | low |
+| live log from `session/update` (text, tool calls, file changes) | low |
+| `session/request_permission` as a Pending card (like pi extension dialogs) | low |
+| validation, docs, tests with a fake ACP agent | low |
 
-Geschätzt ein bis zwei Tage.
+Estimated one to two days.
 
-Unterschiede zu pi:
+Differences from pi:
 
-| Funktion | mit ACP |
+| Feature | with ACP |
 |---|---|
-| Watch, Abbruch, Gates, Routing-JSON, Threads | wie bei pi |
-| Steer mitten in einer Stage | kein ACP-Gegenstück; Nachbau: abbrechen und mit der Nachricht neu anstoßen |
-| Follow-up | als nächster Prompt nach Ende der Stage |
-| Modell aus dem Stylesheet | nur, wenn der Agent Modellwahl über ACP anbietet, sonst über Argumente in `acp.command` |
-| Tokens und Kosten | meist nicht gemeldet („Kosten ?“) |
-| Prompt-Knoten ohne Tools (`tab`) | kein allgemeines Gegenstück; wie bei Fabro nur für Agent-Knoten |
-| `pi.extensions`, `pi.skills`, `pi.mcp` | entfällt; Agenten haben eigene Mechanismen (z. B. `kiro-cli` mit `--agent`) |
+| watch, cancel, gates, routing JSON, threads | as in pi |
+| steer in the middle of a stage | no ACP counterpart; reimplementation: cancel and restart with the message |
+| follow-up | as the next prompt after the stage ends |
+| model from the stylesheet | only if the agent offers model selection via ACP, otherwise via arguments in `acp.command` |
+| tokens and costs | usually not reported ("cost ?") |
+| prompt nodes without tools (`tab`) | no general counterpart; as in Fabro only for agent nodes |
+| `pi.extensions`, `pi.skills`, `pi.mcp` | not applicable; agents have their own mechanisms (e.g. `kiro-cli` with `--agent`) |
 
-Abgrenzung: Kiro über pi gibt es schon (`pi-provider-kiro`: pi ist der Agent, Kiro liefert das Modell). Mit `kiro-cli acp` liefe Kiros eigener Agent mit seinen Tools, Agent-Profilen und Hooks.
+Distinction: Kiro via pi already exists (`pi-provider-kiro`: pi is the agent, Kiro provides the model). With `kiro-cli acp`, Kiro's own agent would run with its tools, agent profiles and hooks.
 
-Notlösung ohne ACP: `opencode run "…"` bzw. `kiro-cli chat --no-interactive "…"` als einmaliger Aufruf pro Stage, ohne Live-Stream, Steer und Threads.
+Workaround without ACP: `opencode run "…"` or `kiro-cli chat --no-interactive "…"` as a one-shot call per stage, without live stream, steer and threads.
 
-Erster Schritt: Handtest, ob die installierten Versionen `acp` anbieten und welche Methoden sie unterstützen (`initialize`, kurzer Prompt über stdin).
+First step: a manual test whether the installed versions offer `acp` and which methods they support (`initialize`, a short prompt over stdin).
 
-## Skill zum Ändern von Workflows
+## Skill for changing workflows
 
-Ein pi-Skill, der Workflow-Graphen sicher ändert oder neu anlegt:
+A pi skill that safely changes or creates workflow graphs:
 
 ```
-/skill:pi-board-workflow Im Feature-Workflow vor dem Plan eine Research-Stage einfügen
+/skill:pi-board-workflow In the feature workflow, insert a research stage before the plan
 ```
 
-Ablauf, den der Skill vorgibt:
+Flow the skill prescribes:
 
-1. Vorhandene Workflows in `.board/workflows/` lesen (sonst Vorlage aus `examples/workflows/`)
-2. Bei Unklarheiten kurz nachfragen (z. B. Gate danach? Ergebnis als Datei?)
-3. Geplanten Ablauf als ASCII-Skizze zeigen, erst nach OK schreiben:
+1. Read existing workflows in `.board/workflows/` (otherwise a template from `examples/workflows/`)
+2. Ask briefly on ambiguities (e.g. gate afterwards? result as a file?)
+3. Show the planned flow as an ASCII sketch, only write after OK:
    ```
-   start → research → plan → [Plan annehmen?] ─A→ implement → checks ⇄ fix → review → exit
-                                               └R→ plan
+   start → research → plan → [Accept plan?] ─A→ implement → checks ⇄ fix → review → exit
+                                            └R→ plan
    ```
-4. Datei ändern, `pi-board check` ausführen, Fehler beheben bis grün
-5. Diff zeigen, Commit nur nach Rückfrage
+4. Change the file, run `pi-board check`, fix errors until green
+5. Show the diff, commit only after asking
 
-Wissen im Skill (Verweise auf `README.md` und `docs/decisions.md`):
+Knowledge in the skill (references to `README.md` and `docs/decisions.md`):
 
-- unterstützte DOT-Teilmenge, Knotentypen, Attribute, Bedingungen, nicht unterstützte Typen
-- Konventionen: genau ein Start und Exit, `thread_id` nur mit `fidelity="full"`, Fix-Schleifen mit `max_node_visits`, Gate-Labels mit Kürzel (`[A]`), Checks über `.board/check.sh`
-- Grenzen: laufende Runs behalten ihren Graphen; Dateien, die ein Run im Worktree braucht, müssen committet sein
+- supported DOT subset, node types, attributes, conditions, unsupported types
+- conventions: exactly one start and exit, `thread_id` only with `fidelity="full"`, fix loops with `max_node_visits`, gate labels with shorthand (`[A]`), checks via `.board/check.sh`
+- limits: active runs keep their graph; files a run needs in the worktree must be committed
 
-Ablage im pi-board-Repo, ohne Manifest von pi erkannt:
+Location in the pi-board repo, detected by pi without a manifest:
 
 ```
 pi-board/skills/pi-board-workflow/SKILL.md
 ```
 
-Installation dann mit `pi install ./pi-board`.
+Install then with `pi install ./pi-board`.
 
-Erweiterungen:
+Extensions:
 
-- **Workflow aus Beschreibung erzeugen:** „Workflow mit Research, zwei Reviews und Gate vor dem Merge“
-- **Workflow-Retro:** `.board/runs/<id>.json` auswerten und Änderungen vorschlagen (z. B. „checks brauchte 3 Runden, `max_node_visits` erhöhen?“)
+- **Generate a workflow from a description:** "workflow with research, two reviews and a gate before the merge"
+- **Workflow retro:** evaluate `.board/runs/<id>.json` and suggest changes (e.g. "checks needed 3 rounds, raise `max_node_visits`?")
 
-## Weitere Ideen aus den Tests
+## Further ideas from the tests
 
-- **Merge-Konflikte lösen lassen:** bei Konflikt ein Gate „Konflikt lösen?“, dann eine Agent-Stage im Worktree mit `git merge <basis>`, danach Checks und Merge.
-- **Runs nach einem Neustart fortsetzen** statt sie als „unterbrochen“ zu markieren (pi-Session wieder aufnehmen).
-- **Tickets importieren:** Tickets aus `/skill:to-tickets` als Runs anlegen, Blocker erst nach dem Merge ihrer Abhängigkeiten starten.
-- **Parallele Knoten** (`component` / `tripleoctagon`), z. B. mehrere Recherchen oder Reviews gleichzeitig.
-- **Research-Workflow** als mitgeliefertes Beispiel (Research-Stage vor dem Plan, Ergebnis in `docs/research.md`).
+- **Let an agent resolve merge conflicts:** on conflict a gate "Resolve conflict?", then an agent stage in the worktree with `git merge <base>`, then checks and merge.
+- **Resume runs after a restart** instead of marking them "interrupted" (reopen the pi session).
+- **Import tickets:** create runs from tickets from `/skill:to-tickets`, start blockers only after their dependencies are merged.
+- **Parallel nodes** (`component` / `tripleoctagon`), e.g. several research or review stages at once.
+- **Research workflow** as a bundled example (research stage before the plan, result in `docs/research.md`).

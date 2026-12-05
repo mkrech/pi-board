@@ -1,4 +1,4 @@
-// Workflow-Datei laden: parsen, @datei-Verweise auflösen, validieren.
+// Load a workflow file: parse, resolve @file references, validate.
 
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -12,7 +12,7 @@ export interface LoadResult {
   diagnostics: Diagnostic[];
 }
 
-/** Attribute, deren Wert mit @ auf eine Datei relativ zur Workflow-Datei zeigen darf */
+/** Attributes whose value may point with @ to a file relative to the workflow file */
 const FILE_REF_ATTRS = ["prompt", "script", "output_schema"];
 
 function resolveRef(ref: string, baseDir: string): string {
@@ -43,7 +43,7 @@ export function loadWorkflowSource(source: string, sourcePath?: string): LoadRes
       if (key === "output_schema" && value.text === "routing") continue;
       const file = resolveRef(value.text, baseDir);
       if (!existsSync(file)) {
-        diagnostics.push({ level: "error", message: `"${node.id}": Datei ${value.text} nicht gefunden`, line: node.line });
+        diagnostics.push({ level: "error", message: `"${node.id}": file ${value.text} not found`, line: node.line });
         continue;
       }
       node.attrs[key] = { text: readFileSync(file, "utf8"), quoted: true };

@@ -1,4 +1,4 @@
-// Zeichen-Helfer: Farben, Breiten, Rahmen, Overlays. Alle Zeilen sind exakt so breit wie verlangt.
+// Drawing helpers: colors, widths, borders, overlays. Every line is exactly as wide as requested.
 
 import { sliceByColumn, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
@@ -26,7 +26,7 @@ export const c = {
 
 export { visibleWidth };
 
-/** Auf exakt `width` Spalten kürzen oder auffüllen */
+/** Truncate or pad to exactly `width` columns */
 export function fit(text: string, width: number): string {
   if (width <= 0) return "";
   const clean = text.replace(/[\r\n\t]/g, " ");
@@ -36,7 +36,7 @@ export function fit(text: string, width: number): string {
   return truncateToWidth(clean, width, "…", true);
 }
 
-/** Links- und rechtsbündigen Text in einer Zeile kombinieren */
+/** Combine left- and right-aligned text in one line */
 export function spread(left: string, right: string, width: number): string {
   const rw = visibleWidth(right);
   if (rw >= width) return fit(right, width);
@@ -62,7 +62,7 @@ export interface BoxStyle {
   footer?: string;
 }
 
-/** Rahmen um Inhaltszeilen; Breite inkl. Rahmen */
+/** Border around content lines; width includes the border */
 export function box(content: string[], width: number, style: BoxStyle, height?: number): string[] {
   const inner = Math.max(0, width - 2);
   const b = style.border;
@@ -81,7 +81,7 @@ export function box(content: string[], width: number, style: BoxStyle, height?: 
   return [fit(top, width), ...body, fit(bottom, width)];
 }
 
-/** Dialog zentriert über die Hintergrundzeilen legen */
+/** Lay a dialog centered over the background lines */
 export function overlay(base: string[], dialog: string[], width: number): string[] {
   const dw = dialog.reduce((m, l) => Math.max(m, visibleWidth(l)), 0);
   const top = Math.max(0, Math.floor((base.length - dialog.length) / 2));
@@ -116,23 +116,23 @@ export function formatCost(cost: number): string {
   return `$${cost.toFixed(2)}`;
 }
 
-/** Tokens verbraucht, aber keine Kosten gemeldet: der Provider liefert keine Preise (z. B. kiro) */
+/** Tokens used but no cost reported: the provider supplies no prices (e.g. kiro) */
 export function costUnknown(stats: { tokens: number; cost: number }): boolean {
   return stats.tokens > 0 && stats.cost === 0;
 }
 
-/** Kosten eines Runs; "Kosten ?" statt $0.00, wenn der Provider keine Preise meldet */
+/** Cost of a run; "cost ?" instead of $0.00 if the provider reports no prices */
 export function formatRunCost(stats: { tokens: number; cost: number }): string {
-  return costUnknown(stats) ? "Kosten ?" : formatCost(stats.cost);
+  return costUnknown(stats) ? "cost ?" : formatCost(stats.cost);
 }
 
-/** Summe über mehrere Runs; "+?" markiert Runs ohne Preisangabe */
+/** Total over several runs; "+?" marks runs without prices */
 export function formatTotalCost(runs: { stats: { tokens: number; cost: number } }[]): string {
   const total = runs.reduce((s, r) => s + r.stats.cost, 0);
   return `${formatCost(total)}${runs.some((r) => costUnknown(r.stats)) ? " +?" : ""}`;
 }
 
-/** Steuerzeichen entfernen (Ausgaben von Tools/Commands können ANSI enthalten) */
+/** Remove control characters (tool/command output can contain ANSI) */
 export function sanitize(text: string): string {
   // eslint-disable-next-line no-control-regex
   return text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "").replace(/\u001b\][^\u0007]*\u0007/g, "").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "");

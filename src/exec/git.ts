@@ -1,4 +1,4 @@
-// git-Hilfen: Worktrees pro Run, Checkpoints, Diffstat, Merge. Alle Aufrufe ohne Shell (execFile).
+// git helpers: worktrees per run, checkpoints, diffstat, merge. All calls without a shell (execFile).
 
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -31,7 +31,7 @@ export async function repoRoot(cwd: string): Promise<string> {
 
 export async function currentBranch(repo: string): Promise<string> {
   const name = (await git(repo, ["rev-parse", "--abbrev-ref", "HEAD"])).trim();
-  if (name === "HEAD") throw new GitError("Das Repo ist im Zustand detached HEAD; bitte einen Branch auschecken");
+  if (name === "HEAD") throw new GitError("The repo is in detached HEAD state; please check out a branch");
   return name;
 }
 
@@ -44,7 +44,7 @@ export async function hasCommits(repo: string): Promise<boolean> {
   }
 }
 
-/** Keine Änderungen an versionierten Dateien; unversionierte Dateien (z. B. .board/) stören einen Merge nicht */
+/** No changes to tracked files; untracked files (e.g. .board/) do not interfere with a merge */
 export async function isClean(cwd: string): Promise<boolean> {
   return (await git(cwd, ["status", "--porcelain", "--untracked-files=no"])).trim() === "";
 }
@@ -54,11 +54,11 @@ export function worktreePathFor(repo: string, runId: string): string {
 }
 
 export async function createWorktree(repo: string, path: string, branch: string, base: string): Promise<void> {
-  if (existsSync(path)) throw new GitError(`Pfad existiert schon: ${path}`);
+  if (existsSync(path)) throw new GitError(`Path already exists: ${path}`);
   await git(repo, ["worktree", "add", "-b", branch, path, base]);
 }
 
-/** Alle Änderungen committen; false, wenn es nichts zu committen gab */
+/** Commit all changes; false if there was nothing to commit */
 export async function commitAll(cwd: string, message: string): Promise<boolean> {
   await git(cwd, ["add", "-A"]);
   if ((await git(cwd, ["diff", "--cached", "--name-only"])).trim() === "") return false;
@@ -75,10 +75,10 @@ export function parseShortstat(text: string): DiffStat {
   };
 }
 
-/** Diff des Worktrees (inkl. nicht committeter Änderungen) gegen den Basis-Branch */
+/** Diff of the worktree (including uncommitted changes) against the base branch */
 export async function diffStat(worktree: string, base: string): Promise<DiffStat> {
   const mergeBase = (await git(worktree, ["merge-base", base, "HEAD"])).trim();
-  // Unversionierte Dateien zählen mit: intent-to-add wäre invasiv, daher nur bekannte Dateien
+  // Untracked files are not counted: intent-to-add would be invasive, so only known files
   return parseShortstat(await git(worktree, ["diff", "--shortstat", mergeBase]));
 }
 
@@ -88,16 +88,16 @@ export async function diffText(worktree: string, base: string): Promise<string> 
 }
 
 /**
- * Run-Branch in den Basis-Branch mergen. Voraussetzung: im Haupt-Checkout ist der Basis-Branch
- * ausgecheckt und es gibt keine offenen Änderungen.
+ * Merge the run branch into the base branch. Prerequisite: the base branch is checked out in the
+ * main checkout and there are no pending changes.
  */
-/** Dateien, die beim Mergen von branch in base kollidieren würden (ohne Arbeitsverzeichnis anzufassen) */
+/** Files that would conflict when merging branch into base (without touching the working directory) */
 export async function mergeConflicts(repo: string, base: string, branch: string): Promise<string[]> {
   try {
     await execFileAsync("git", ["merge-tree", "--write-tree", "--name-only", "--no-messages", base, branch], { cwd: repo });
     return [];
   } catch (err) {
-    // Exit-Code 1 = Konflikte; stdout: Tree-OID, dann die Dateien mit Konflikt
+    // Exit code 1 = conflicts; stdout: tree OID, then the conflicting files
     const e = err as { code?: number; stdout?: string; stderr?: string; message: string };
     if (e.code === 1 && typeof e.stdout === "string" && e.stdout.trim()) {
       return e.stdout.trim().split("\n").slice(1).filter(Boolean);
@@ -109,16 +109,16 @@ export async function mergeConflicts(repo: string, base: string, branch: string)
 export class MergeConflictError extends GitError {
   readonly files: string[];
   constructor(branch: string, base: string, files: string[]) {
-    super(`Merge-Konflikt zwischen ${branch} und ${base} in: ${files.join(", ")}. Nichts geändert.`);
+    super(`Merge conflict between ${branch} and ${base} in: ${files.join(", ")}. Nothing changed.`);
     this.name = "MergeConflictError";
     this.files = files;
   }
 }
 
 /**
- * Unversionierte Dateien im Haupt-Checkout, die der Branch gegenüber base neu anlegt. git merge würde
- * sie nicht überschreiben und abbrechen; merge-tree sieht das Arbeitsverzeichnis nicht.
- * Ignorierte Dateien (.gitignore, .git/info/exclude) überschreibt git ohne Rückfrage, sie zählen nicht.
+ * Untracked files in the main checkout that the branch creates relative to base. git merge would
+ * not overwrite them and abort; merge-tree does not see the working directory.
+ * git overwrites ignored files (.gitignore, .git/info/exclude) without asking, so they do not count.
  */
 export async function untrackedCollisions(repo: string, base: string, branch: string): Promise<string[]> {
   const untracked = new Set(lines(await git(repo, ["ls-files", "--others", "--exclude-standard"])));
@@ -135,8 +135,8 @@ export class UntrackedCollisionError extends GitError {
   readonly files: string[];
   constructor(files: string[]) {
     super(
-      `Unversioniert im Repo, der Run legt sie aber an: ${files.join(", ")}. ` +
-        "git würde sie überschreiben, deshalb nichts geändert. Bitte verschieben oder löschen und erneut mergen.",
+      `Untracked in the repo, but the run creates them: ${files.join(", ")}. ` +
+        "git would overwrite them, so nothing was changed. Please move or delete them and merge again.",
     );
     this.name = "UntrackedCollisionError";
     this.files = files;
@@ -145,8 +145,8 @@ export class UntrackedCollisionError extends GitError {
 
 export async function mergeRun(repo: string, branch: string, base: string, message: string): Promise<void> {
   const head = await currentBranch(repo);
-  if (head !== base) throw new GitError(`Im Repo ist "${head}" ausgecheckt, nicht der Basis-Branch "${base}"`);
-  if (!(await isClean(repo))) throw new GitError("Das Repo hat nicht committete Änderungen an versionierten Dateien; bitte erst committen oder stashen");
+  if (head !== base) throw new GitError(`"${head}" is checked out in the repo, not the base branch "${base}"`);
+  if (!(await isClean(repo))) throw new GitError("The repo has uncommitted changes to tracked files; please commit or stash them first");
   const collisions = await untrackedCollisions(repo, base, branch);
   if (collisions.length > 0) throw new UntrackedCollisionError(collisions);
   const conflicts = await mergeConflicts(repo, base, branch);
@@ -155,7 +155,7 @@ export async function mergeRun(repo: string, branch: string, base: string, messa
     await git(repo, ["-c", "user.name=pi-board", "-c", "user.email=pi-board@localhost", "merge", "--no-ff", "--no-edit", "-m", message, branch]);
   } catch (err) {
     await git(repo, ["merge", "--abort"]).catch(() => {});
-    throw new GitError(`Merge fehlgeschlagen und abgebrochen: ${(err as Error).message}`);
+    throw new GitError(`Merge failed and aborted: ${(err as Error).message}`);
   }
 }
 
@@ -163,13 +163,13 @@ export async function headCommit(cwd: string): Promise<string> {
   return (await git(cwd, ["rev-parse", "HEAD"])).trim();
 }
 
-/** Annotierten Tag auf HEAD setzen (überschreibt nicht); liefert den Commit */
+/** Set an annotated tag on HEAD (does not overwrite); returns the commit */
 export async function tagHead(cwd: string, name: string, message: string): Promise<string> {
   await git(cwd, ["-c", "user.name=pi-board", "-c", "user.email=pi-board@localhost", "tag", "-a", name, "-m", message]);
   return headCommit(cwd);
 }
 
-/** Alle Tags mit diesem Präfix löschen (z. B. run/<id>/) */
+/** Delete all tags with this prefix (e.g. run/<id>/) */
 export async function deleteTags(repo: string, prefix: string): Promise<string[]> {
   const tags = (await git(repo, ["tag", "-l", `${prefix}*`])).split("\n").map((t) => t.trim()).filter(Boolean);
   if (tags.length > 0) await git(repo, ["tag", "-d", ...tags]);

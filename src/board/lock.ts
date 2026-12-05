@@ -1,6 +1,6 @@
-// Sperre pro Repo: nur eine pi-board-Instanz darf .board/runs und die Worktrees eines Repos verwalten.
-// Datei .board/lock mit Prozess-ID, Rechner und Startzeit. Mehrere Runs in einer Instanz sind davon
-// nicht betroffen.
+// Lock per repo: only one pi-board instance may manage a repo's .board/runs and worktrees.
+// File .board/lock with process ID, host and start time. Multiple runs within one instance are
+// not affected.
 
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
@@ -17,8 +17,8 @@ export class LockError extends Error {
   constructor(holder: LockInfo, path: string) {
     const since = new Date(holder.startedAt).toLocaleString();
     super(
-      `Für dieses Repo läuft schon pi-board (PID ${holder.pid} auf ${holder.host}, seit ${since}).\n` +
-        `Nutze diese Instanz, oder beende sie. Ist sie abgestürzt, lösche ${path}.`,
+      `pi-board is already running for this repo (PID ${holder.pid} on ${holder.host}, since ${since}).\n` +
+        `Use that instance or quit it. If it crashed, delete ${path}.`,
     );
     this.name = "LockError";
     this.holder = holder;
@@ -44,15 +44,15 @@ function processAlive(pid: number): boolean {
     process.kill(pid, 0);
     return true;
   } catch (err) {
-    // EPERM: Prozess existiert, gehört aber einem anderen Benutzer
+    // EPERM: the process exists but belongs to another user
     return (err as NodeJS.ErrnoException).code === "EPERM";
   }
 }
 
 /**
- * Sperre setzen. Eine verwaiste Sperre (Prozess auf diesem Rechner beendet) wird übernommen.
- * Hält ein anderer Rechner die Sperre, kann ihr Zustand nicht geprüft werden; sie gilt dann als aktiv.
- * Gibt eine Funktion zum Freigeben zurück.
+ * Acquire the lock. An orphaned lock (process on this host has ended) is taken over.
+ * If another host holds the lock, its state cannot be checked; it then counts as active.
+ * Returns a function to release it.
  */
 export function acquireLock(boardDir: string): { release: () => void; tookOver?: LockInfo } {
   const path = lockPath(boardDir);
@@ -62,7 +62,7 @@ export function acquireLock(boardDir: string): { release: () => void; tookOver?:
 
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      // wx: schlägt fehl, wenn die Datei existiert (atomar)
+      // wx: fails if the file exists (atomic)
       writeFileSync(path, `${JSON.stringify(me)}\n`, { flag: "wx" });
       const release = () => {
         const current = readLock(path);
@@ -70,7 +70,7 @@ export function acquireLock(boardDir: string): { release: () => void; tookOver?:
           try {
             unlinkSync(path);
           } catch {
-            // schon weg
+            // already gone
           }
         }
       };
@@ -84,11 +84,11 @@ export function acquireLock(boardDir: string): { release: () => void; tookOver?:
       try {
         unlinkSync(path);
       } catch {
-        // parallel entfernt, neuer Versuch
+        // removed concurrently, try again
       }
     }
   }
   const holder = readLock(path);
   if (holder) throw new LockError(holder, path);
-  throw new Error(`Sperre ${path} konnte nicht gesetzt werden`);
+  throw new Error(`Could not acquire lock ${path}`);
 }

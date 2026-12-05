@@ -1,4 +1,4 @@
-// Dialoge: Human-Gate bzw. pi-Frage, neuer Run, Bestätigung.
+// Dialogs: human gate or pi question, new run, confirmation.
 
 import { Input, matchesKey } from "@earendil-works/pi-tui";
 import type { WorkflowInfo } from "../board/manager.ts";
@@ -23,7 +23,7 @@ function printable(data: string): boolean {
   return data.length === 1 && data >= " " && data !== "\u007f";
 }
 
-// ------------------------------------------------------------------ Gate / Frage
+// ------------------------------------------------------------------ Gate / question
 
 export class QuestionDialog implements Dialog {
   private readonly run: RunState;
@@ -42,7 +42,7 @@ export class QuestionDialog implements Dialog {
     this.onSubmit = onSubmit;
     this.onClose = onClose;
     this.choices = question.options.map((o) => ({ ...(o.key ? { key: o.key } : {}), text: o.text, value: o.value }));
-    if (question.freeform && this.choices.length > 0) this.choices.push({ text: "Freitext senden", freeText: true });
+    if (question.freeform && this.choices.length > 0) this.choices.push({ text: "Send free text", freeText: true });
     this.focus = this.choices.length === 0 ? "note" : "options";
     if (question.kind === "extension" && question.method === "editor" && question.details) this.note.setValue(question.details);
   }
@@ -109,7 +109,7 @@ export class QuestionDialog implements Dialog {
         this.selected = idx;
         return;
       }
-      // Tippen ohne Kürzel springt ins Notizfeld
+      // Typing without a shortcut jumps to the note field
       this.focus = "note";
       this.note.handleInput(data);
     }
@@ -120,7 +120,7 @@ export class QuestionDialog implements Dialog {
     const inner = w - 4;
     const q = this.question;
     const lines: string[] = [];
-    const who = q.kind === "extension" ? c.orange("pi fragt") : c.orange("Human-Gate");
+    const who = q.kind === "extension" ? c.orange("pi asks") : c.orange("Human gate");
     lines.push(`${who} ${c.gray(`· ${q.nodeId}`)}`);
     lines.push(...wrapText(c.bold(c.white(q.title)), inner));
     if (q.message) lines.push(...wrapText(q.message, inner));
@@ -131,7 +131,7 @@ export class QuestionDialog implements Dialog {
       const maxScroll = Math.max(0, detailLines.length - maxDetail);
       this.detailScroll = Math.min(this.detailScroll, maxScroll);
       const shown = detailLines.slice(this.detailScroll, this.detailScroll + maxDetail);
-      const label = q.kind === "gate" ? "Ausgabe der vorigen Stage" : "Inhalt";
+      const label = q.kind === "gate" ? "Output of the previous stage" : "Content";
       lines.push("");
       lines.push(
         ...box(shown, inner, {
@@ -154,16 +154,16 @@ export class QuestionDialog implements Dialog {
     }
 
     lines.push("");
-    const noteLabel = this.choices.length === 0 ? "Antwort" : "Notiz";
+    const noteLabel = this.choices.length === 0 ? "Answer" : "Note";
     const field = this.focus === "note" ? inputLine(this.note, inner - noteLabel.length - 4) : c.gray(this.note.getValue() || "(optional, tab)");
     lines.push(`${this.focus === "note" ? c.orange("✎") : c.gray("✎")} ${c.gray(`${noteLabel}:`)} ${field}`);
 
-    const footer = this.choices.length > 0 ? "Kürzel/↑↓ wählen · tab Notiz · ⏎ senden · esc schließen" : "⏎ senden · esc schließen";
+    const footer = this.choices.length > 0 ? "shortcut/↑↓ select · tab note · ⏎ send · esc close" : "⏎ send · esc close";
     return box(lines.map((l) => ` ${l}`), w, { border: c.orange, title: c.white(`${this.run.repoName} · ${this.run.title}`), footer: c.gray(footer) });
   }
 }
 
-// ------------------------------------------------------------------ Neuer Run
+// ------------------------------------------------------------------ New run
 
 export interface NewRunRequest {
   workflowPath: string;
@@ -217,7 +217,7 @@ export class NewRunDialog implements Dialog {
     this.extraInputs = next;
   }
 
-  /** Felder: 0 = Workflow, 1 = Aufgabe, dann weitere Inputs */
+  /** Fields: 0 = workflow, 1 = task, then further inputs */
   private get fieldCount(): number {
     return 2 + this.extraInputs.size;
   }
@@ -232,12 +232,12 @@ export class NewRunDialog implements Dialog {
     const info = this.current;
     if (!info) return;
     if (info.load.diagnostics.some((d) => d.level === "error")) {
-      this.error = "Workflow hat Fehler (siehe oben)";
+      this.error = "Workflow has errors (see above)";
       return;
     }
     const title = this.task.getValue().trim();
     if (!title) {
-      this.error = "Bitte eine Aufgabe eingeben";
+      this.error = "Please enter a task";
       this.field = 1;
       return;
     }
@@ -245,7 +245,7 @@ export class NewRunDialog implements Dialog {
     for (const [name, input] of this.extraInputs) {
       const v = input.getValue().trim();
       if (!v) {
-        this.error = `Bitte ${name} ausfüllen`;
+        this.error = `Please fill in ${name}`;
         this.field = 2 + [...this.extraInputs.keys()].indexOf(name);
         return;
       }
@@ -303,18 +303,18 @@ export class NewRunDialog implements Dialog {
     const label = (i: number, text: string) => (i === this.field ? c.white(fit(text, labelW)) : c.gray(fit(text, labelW)));
 
     if (!info) {
-      lines.push(c.red("Keine Workflows gefunden."), c.gray("Lege .fabro-Dateien in .board/workflows/ an oder nutze `pi-board init`."));
+      lines.push(c.red("No workflows found."), c.gray("Create .fabro files in .board/workflows/ or use `pi-board init`."));
     } else {
-      const source = info.bundled ? c.darkGray(" (Beispiel)") : "";
+      const source = info.bundled ? c.darkGray(" (example)") : "";
       const wfText = `${c.gray("◀")} ${c.bold(c.white(info.name))}${source} ${c.gray("▶")}  ${c.darkGray(`${this.wfIndex + 1}/${this.workflows.length}`)}`;
       lines.push(`${mark(0)}${label(0, "Workflow")} ${wfText}`);
       lines.push(`  ${" ".repeat(labelW)} ${c.gray(fit(pathPreview(info), inner - labelW - 3))}`);
       const fieldWidth = inner - labelW - 3;
-      const taskField = this.field === 1 ? inputLine(this.task, fieldWidth) : this.task.getValue() || c.darkGray("z. B. Add rate limiting to auth endpoints");
-      lines.push(`${mark(1)}${label(1, "Aufgabe")} ${taskField}`);
+      const taskField = this.field === 1 ? inputLine(this.task, fieldWidth) : this.task.getValue() || c.darkGray("e.g. Add rate limiting to auth endpoints");
+      lines.push(`${mark(1)}${label(1, "Task")} ${taskField}`);
       let i = 2;
       for (const [name, input] of this.extraInputs) {
-        const value = this.field === i ? inputLine(input, fieldWidth) : input.getValue() || c.darkGray("(Pflicht)");
+        const value = this.field === i ? inputLine(input, fieldWidth) : input.getValue() || c.darkGray("(required)");
         lines.push(`${mark(i)}${label(i, name)} ${value}`);
         i++;
       }
@@ -322,25 +322,25 @@ export class NewRunDialog implements Dialog {
       const errors = info.load.diagnostics.filter((d) => d.level === "error");
       const warnings = info.load.diagnostics.filter((d) => d.level === "warning");
       if (errors.length > 0) {
-        lines.push(c.red(`✗ ${errors.length} Fehler im Workflow:`));
-        for (const d of errors.slice(0, 5)) lines.push(...wrapText(c.red(`  ${d.line ? `Z.${d.line} ` : ""}${d.message}`), inner));
+        lines.push(c.red(`✗ ${errors.length} error(s) in the workflow:`));
+        for (const d of errors.slice(0, 5)) lines.push(...wrapText(c.red(`  ${d.line ? `L${d.line} ` : ""}${d.message}`), inner));
       } else {
         const wf = info.load.workflow!;
         const nodes = [...wf.nodes.values()];
         const gates = nodes.filter((n) => n.type === "human").length;
         const llm = nodes.filter((n) => n.type === "agent" || n.type === "prompt").length;
-        lines.push(c.green(`✓ Graph gültig · ${nodes.length} Knoten · ${llm} LLM-Stages · ${gates} Human-Gates`));
+        lines.push(c.green(`✓ Graph valid · ${nodes.length} nodes · ${llm} LLM stages · ${gates} human gates`));
       }
       for (const d of warnings.slice(0, 3)) lines.push(...wrapText(c.yellow(`  ⚠ ${d.message}`), inner));
     }
     if (this.error) lines.push("", c.red(this.error));
     lines.push("");
-    lines.push(c.gray("←→ Workflow wählen · tab/↑↓ Feld · ⏎ weiter/starten · esc abbrechen"));
-    return box(lines.map((l) => ` ${l}`), w, { border: c.lightBlue, title: c.white("Neuer Run") });
+    lines.push(c.gray("←→ select workflow · tab/↑↓ field · ⏎ next/start · esc cancel"));
+    return box(lines.map((l) => ` ${l}`), w, { border: c.lightBlue, title: c.white("New run") });
   }
 }
 
-// ------------------------------------------------------------------ Eingabe
+// ------------------------------------------------------------------ Input
 
 export class InputDialog implements Dialog {
   private readonly title: string;
@@ -350,7 +350,7 @@ export class InputDialog implements Dialog {
   private readonly input = new Input({ prompt: "" });
   private error: string | undefined;
 
-  /** onSubmit gibt eine Fehlermeldung zurück, wenn die Eingabe nicht passt */
+  /** onSubmit returns an error message if the input is invalid */
   constructor(title: string, message: string, initial: string, onSubmit: (value: string) => string | undefined, onClose: () => void) {
     this.title = title;
     this.message = message;
@@ -377,12 +377,12 @@ export class InputDialog implements Dialog {
     const w = dialogWidth(width, 70);
     const lines = [...wrapText(this.message, w - 4), "", `${c.orange("›")} ${inputLine(this.input, w - 8)}`];
     if (this.error) lines.push("", c.red(this.error));
-    lines.push("", c.gray("⏎ übernehmen · esc abbrechen"));
+    lines.push("", c.gray("⏎ apply · esc cancel"));
     return box(lines.map((l) => ` ${l}`), w, { border: c.lightBlue, title: c.white(this.title) });
   }
 }
 
-// ------------------------------------------------------------------ Bestätigung
+// ------------------------------------------------------------------ Confirmation
 
 export class ConfirmDialog implements Dialog {
   private readonly title: string;
@@ -406,7 +406,7 @@ export class ConfirmDialog implements Dialog {
 
   render(width: number): string[] {
     const w = dialogWidth(width, 70);
-    const lines = [...wrapText(this.message, w - 4), "", c.gray("y ja · n nein")];
+    const lines = [...wrapText(this.message, w - 4), "", c.gray("y yes · n no")];
     return box(lines.map((l) => ` ${l}`), w, { border: this.danger ? c.red : c.lightBlue, title: c.white(this.title) });
   }
 }

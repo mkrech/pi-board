@@ -1,9 +1,9 @@
-// Bedingungsausdrücke für Kanten, Grammatik wie bei Fabro:
+// Condition expressions for edges, grammar as in Fabro:
 //   Expr      ::= OrExpr
 //   OrExpr    ::= AndExpr ('||' AndExpr)*
 //   AndExpr   ::= UnaryExpr ('&&' UnaryExpr)*
 //   UnaryExpr ::= '!' UnaryExpr | Clause
-//   Clause    ::= Key Op Value | Key          (nur Key = Wahrheitsprüfung)
+//   Clause    ::= Key Op Value | Key          (Key alone = truthiness check)
 //   Op        ::= = != > < >= <= contains matches
 
 export type Op = "=" | "!=" | ">" | "<" | ">=" | "<=" | "contains" | "matches";
@@ -23,7 +23,7 @@ export interface ConditionScope {
 
 export class ConditionError extends Error {
   constructor(message: string, expression: string) {
-    super(`${message} in Bedingung "${expression}"`);
+    super(`${message} in condition "${expression}"`);
     this.name = "ConditionError";
   }
 }
@@ -40,7 +40,7 @@ export function parseCondition(expression: string): ConditionAst {
   };
   const startsWith = (s: string) => src.startsWith(s, i);
   const fail = (msg: string): never => {
-    throw new ConditionError(`${msg} an Position ${i + 1}`, expression);
+    throw new ConditionError(`${msg} at position ${i + 1}`, expression);
   };
 
   const parseValue = (): string => {
@@ -57,7 +57,7 @@ export function parseCondition(expression: string): ConditionAst {
         out += src[i];
         i++;
       }
-      if (i >= src.length) fail("String nicht geschlossen");
+      if (i >= src.length) fail("Unclosed string");
       i++;
       return out;
     }
@@ -66,14 +66,14 @@ export function parseCondition(expression: string): ConditionAst {
       out += src[i];
       i++;
     }
-    if (!out) fail("Wert erwartet");
+    if (!out) fail("Value expected");
     return out;
   };
 
   const parseClause = (): ConditionAst => {
     skipWs();
     const m = KEY_RE.exec(src.slice(i));
-    if (!m) return fail("Schlüssel erwartet");
+    if (!m) return fail("Key expected");
     const key = m[0];
     i += key.length;
     skipWs();
@@ -124,10 +124,10 @@ export function parseCondition(expression: string): ConditionAst {
   };
 
   skipWs();
-  if (i >= src.length) fail("Leere Bedingung");
+  if (i >= src.length) fail("Empty condition");
   const ast = parseOr();
   skipWs();
-  if (i < src.length) fail(`Unerwartetes '${src.slice(i)}'`);
+  if (i < src.length) fail(`Unexpected '${src.slice(i)}'`);
   return ast;
 }
 

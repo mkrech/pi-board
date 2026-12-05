@@ -1,4 +1,4 @@
-// Board: vier Spalten mit Karten, Kopfzeile, Fußzeile.
+// Board: four columns with cards, header line, footer line.
 
 import { COLUMNS, type Column, columnFor, sortRuns } from "../board/columns.ts";
 import type { RunState } from "../engine/types.ts";
@@ -11,7 +11,7 @@ const MIN_COLUMN_WIDTH = 30;
 export interface BoardModel {
   runs: RunState[];
   selectedId?: string;
-  /** Spalte, wenn keine Karte gewählt ist (leere Spalte) */
+  /** Column when no card is selected (empty column) */
   selectedColumn: number;
   filter: string;
   filterActive: boolean;
@@ -68,13 +68,13 @@ export function renderBoard(model: BoardModel, width: number, height: number): s
 
   const out: string[] = [];
   const title = `${c.bold(c.lightBlue(" ◆ pi-board"))}  ${c.gray(model.repoLabel)}${model.demo ? c.orange("  DEMO") : ""}`;
-  const stats = c.gray(`${running} laufend · `) + (waiting > 0 ? c.orange(`${waiting} warten`) : c.gray("0 warten")) + c.gray(` · ${formatTotalCost(all)} `);
+  const stats = c.gray(`${running} running · `) + (waiting > 0 ? c.orange(`${waiting} waiting`) : c.gray("0 waiting")) + c.gray(` · ${formatTotalCost(all)} `);
   out.push(spread(title, stats, width));
   const filterLine = model.filterActive
     ? `${c.white(" / ")}${model.filter}${c.inverse(" ")}`
     : model.filter
-      ? c.gray(` / ${model.filter}  `) + c.darkGray("(Esc löscht)")
-      : c.darkGray(" / suchen");
+      ? c.gray(` / ${model.filter}  `) + c.darkGray("(Esc clears)")
+      : c.darkGray(" / search");
   out.push(fit(filterLine, width));
 
   const [startCol, endCol] = visibleColumnRange(width, model.selectedColumn);
@@ -99,7 +99,7 @@ export function renderBoard(model: BoardModel, width: number, height: number): s
     const hidden = runs.length - offset - visible.length;
     if (runs.length === 0) lines.push(fit(c.darkGray("  –"), colWidth));
     while (lines.length < bodyHeight) lines.push(" ".repeat(colWidth));
-    if (hidden > 0) lines[bodyHeight - 1] = fit(c.darkGray(`  ↓ ${hidden} weitere`), colWidth);
+    if (hidden > 0) lines[bodyHeight - 1] = fit(c.darkGray(`  ↓ ${hidden} more`), colWidth);
     return lines.slice(0, bodyHeight);
   });
 
@@ -111,7 +111,7 @@ export function renderBoard(model: BoardModel, width: number, height: number): s
   out.push(fit("", width));
   out.push(
     fit(
-      c.gray(" ←→ Spalte  ↑↓ Karte  ⏎ Details  n neuer Run  w watch  s steer  a answer  m merge  r resume  f fertig  b budget  d discard  x abort  / suchen  q beenden") + scrollHint,
+      c.gray(" ←→ column  ↑↓ card  ⏎ details  n new run  w watch  s steer  a answer  m merge  r resume  f finish  b budget  d discard  x abort  / search  q quit") + scrollHint,
       width,
     ),
   );

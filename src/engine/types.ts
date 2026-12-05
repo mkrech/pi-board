@@ -1,10 +1,10 @@
-// Zustand eines Runs und die Schnittstelle zu den Ausführern (pi, Shell, git).
+// State of a run and the interface to the executors (pi, shell, git).
 
 import type { Outcome } from "../workflow/routing.ts";
 
 export type RunStatus = "running" | "waiting" | "succeeded" | "failed" | "cancelled" | "interrupted";
 
-/** Phase eines Knotens für die Board-Spalte (Knoten-Attribut phase, pi-board-Erweiterung) */
+/** Phase of a node for the board column (node attribute phase, pi-board extension) */
 export type Phase = "plan" | "work" | "verify";
 export const PHASES: ReadonlySet<string> = new Set<Phase>(["plan", "work", "verify"]);
 
@@ -19,9 +19,9 @@ export interface StageRecord {
   startedAt: number;
   endedAt?: number;
   model?: string;
-  /** kurze Zusammenfassung für die Detailansicht (z. B. "exit 1", "[A] Accept") */
+  /** Short summary for the detail view (e.g. "exit 1", "[A] Accept") */
   summary?: string;
-  /** Grund der Kantenwahl, z. B. "Bedingung outcome=succeeded" */
+  /** Reason for the edge choice, e.g. "condition outcome=succeeded" */
   route?: string;
   next?: string;
   error?: string;
@@ -31,18 +31,18 @@ export interface StageRecord {
 export interface QuestionOption {
   key?: string;
   text: string;
-  /** Wert, der bei Auswahl zurückgegeben wird */
+  /** Value returned when selected */
   value: string;
 }
 
 export interface PendingQuestion {
   id: string;
-  /** gate = Human-Knoten des Workflows, extension = Dialog einer pi-Extension */
+  /** gate = human node of the workflow, extension = dialog of a pi extension */
   kind: "gate" | "extension";
   nodeId: string;
   title: string;
   message?: string;
-  /** Ausgabe der vorigen Stage, die beim Entscheiden hilft */
+  /** Output of the previous stage that helps with the decision */
   details?: string;
   options: QuestionOption[];
   freeform: boolean;
@@ -51,9 +51,9 @@ export interface PendingQuestion {
 }
 
 export interface QuestionAnswer {
-  /** gewählte Option (value) */
+  /** Selected option (value) */
   value?: string;
-  /** Freitext bzw. Notiz */
+  /** Free text or note */
   text?: string;
   confirmed?: boolean;
   cancelled?: boolean;
@@ -84,11 +84,11 @@ export interface RunState {
   goal: string;
   status: RunStatus;
   currentNode?: string;
-  /** aktueller Knotentyp, für die Spaltenzuordnung */
+  /** Current node type, for the column mapping */
   currentType?: string;
-  /** phase-Attribut des aktuellen Knotens (plan, work, verify), falls gesetzt */
+  /** phase attribute of the current node (plan, work, verify), if set */
   currentPhase?: Phase;
-  /** true, sobald der erste Verify-Knoten lief: phase="verify", ohne phase ein Command-Knoten */
+  /** true once the first verify node ran: phase="verify", or a command node without phase */
   verifyStarted: boolean;
   history: StageRecord[];
   visits: Record<string, number>;
@@ -102,19 +102,19 @@ export interface RunState {
   updatedAt: number;
   finishedAt?: number;
   merged?: boolean;
-  /** Thread-Sessions (thread_id + fidelity=full), damit ein Run nach einem Neustart weiterlaufen kann */
+  /** Thread sessions (thread_id + fidelity=full), so a run can continue after a restart */
   threads?: Record<string, ThreadInfo>;
-  /** Zahl der Fortsetzungen nach Unterbrechung oder Abbruch */
+  /** Number of resumes after interruption or cancellation */
   resumes?: number;
-  /** Zeitbudget in ms (Graph-Attribut budget, im Lauf änderbar) */
+  /** Time budget in ms (graph attribute budget, changeable while running) */
   budgetMs?: number;
-  /** bisherige reine Laufzeit in ms, ohne Pausen zwischen Unterbrechung und Fortsetzen */
+  /** Net runtime so far in ms, excluding pauses between interruption and resume */
   activeMs?: number;
-  /** Start der aktuellen Laufphase (nicht persistent sinnvoll, wird beim Start gesetzt) */
+  /** Start of the current running phase (not meaningful when persisted, set on start) */
   activeSince?: number;
-  /** weicher Stopp: nach der laufenden Version aufhören */
+  /** Soft stop: stop after the current version */
   stopRequested?: boolean;
-  /** veröffentlichte Versionen (Knoten mit version=true) */
+  /** Published versions (nodes with version=true) */
   versions?: VersionRecord[];
 }
 
@@ -124,14 +124,14 @@ export interface VersionRecord {
   commit: string;
   nodeId: string;
   at: number;
-  /** reine Laufzeit bei Veröffentlichung */
+  /** Net runtime at publication */
   elapsedMs: number;
 }
 
 export interface ThreadInfo {
-  /** Session-Datei von pi, für `pi --session` */
+  /** pi's session file, for `pi --session` */
   sessionFile?: string;
-  /** Index in history der letzten Stage dieses Threads */
+  /** Index in history of this thread's last stage */
   lastIndex: number;
 }
 
@@ -142,7 +142,7 @@ export interface LogEntry {
   nodeId: string;
   kind: LogKind;
   text: string;
-  /** für Text-Deltas: an den vorigen Eintrag gleicher Art anhängen */
+  /** For text deltas: append to the previous entry of the same kind */
   append?: boolean;
 }
 
@@ -170,11 +170,11 @@ export interface LlmSessionOptions {
   model?: string;
   provider?: string;
   thinking?: string;
-  /** zusätzliche pi-Argumente für Extensions, Skills und MCP (siehe workflow/pi-resources.ts) */
+  /** Additional pi arguments for extensions, skills and MCP (see workflow/pi-resources.ts) */
   resourceArgs?: string[];
-  /** bestehende Session fortsetzen (nach einem Neustart) */
+  /** Continue an existing session (after a restart) */
   resumeSessionFile?: string;
-  /** zusätzliche Umgebungsvariablen für den pi-Prozess (PI_BOARD_RUN_ID, PI_BOARD_BASE_BRANCH, …) */
+  /** Additional environment variables for the pi process (PI_BOARD_RUN_ID, PI_BOARD_BASE_BRANCH, …) */
   env?: Record<string, string>;
   sessionName: string;
   onLog: (entry: Omit<LogEntry, "t" | "nodeId">) => void;
@@ -188,9 +188,9 @@ export interface LlmResult {
 }
 
 export interface LlmSession {
-  /** Datei, unter der der Agent die Session speichert (falls bekannt) */
+  /** File where the agent stores the session (if known) */
   readonly sessionFile?: string;
-  /** true, wenn eine gespeicherte Session wirklich fortgesetzt wurde */
+  /** true if a saved session was actually continued */
   readonly resumed?: boolean;
   prompt(text: string): Promise<LlmResult>;
   steer(text: string): Promise<void>;
@@ -204,7 +204,7 @@ export interface CommandOptions {
   script: string;
   language: "shell" | "python";
   timeoutMs?: number;
-  /** zusätzliche Umgebungsvariablen (PI_BOARD_RUN_ID, PI_BOARD_BASE_BRANCH, …) */
+  /** Additional environment variables (PI_BOARD_RUN_ID, PI_BOARD_BASE_BRANCH, …) */
   env?: Record<string, string>;
   signal: AbortSignal;
   onOutput: (chunk: string) => void;
@@ -219,10 +219,10 @@ export interface CommandResult {
 export interface Executors {
   openSession(options: LlmSessionOptions): Promise<LlmSession>;
   runCommand(options: CommandOptions): Promise<CommandResult>;
-  /** Commit aller Änderungen im Worktree; true, wenn etwas committet wurde */
+  /** Commit all changes in the worktree; true if something was committed */
   checkpoint?(cwd: string, message: string): Promise<boolean>;
-  /** Annotierten Tag auf HEAD setzen; liefert den Commit (SHA) */
+  /** Set an annotated tag on HEAD; returns the commit (SHA) */
   tag?(cwd: string, name: string, message: string): Promise<string>;
-  /** aktueller Commit (SHA) im Worktree */
+  /** Current commit (SHA) in the worktree */
   head?(cwd: string): Promise<string>;
 }

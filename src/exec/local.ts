@@ -1,4 +1,4 @@
-// Echte Executors: pi über RPC, Shell-Kommandos im Worktree, Checkpoints per git.
+// Real executors: pi over RPC, shell commands in the worktree, checkpoints via git.
 
 import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
@@ -42,7 +42,7 @@ export function runShell(options: CommandOptions): Promise<CommandResult> {
 }
 
 export interface LocalExecutorOptions {
-  /** Verzeichnis für pi-Sessions dieses Runs */
+  /** Directory for this run's pi sessions */
   sessionDir: string;
   piCommand?: string;
 }

@@ -1,6 +1,6 @@
-// CSS-ähnliche model_stylesheet-Regeln wie bei Fabro.
-// Selektoren: * (0) < Shape-Name (1) < .klasse (2) < #id (3). Pro Eigenschaft gewinnt die höchste
-// Spezifität, bei Gleichstand die spätere Regel. Explizite Knotenattribute schlagen das Stylesheet.
+// CSS-like model_stylesheet rules as in Fabro.
+// Selectors: * (0) < shape name (1) < .class (2) < #id (3). Per property the highest specificity
+// wins, on a tie the later rule. Explicit node attributes beat the stylesheet.
 
 export interface StyleRule {
   selector: string;
@@ -17,13 +17,13 @@ export class StylesheetError extends Error {
 }
 
 export function parseStylesheet(source: string): StyleRule[] {
-  // Blockkommentare entfernen; ein offener Kommentar ist ein Fehler
+  // Remove block comments; an unclosed comment is an error
   let text = "";
   let i = 0;
   while (i < source.length) {
     if (source.startsWith("/*", i)) {
       const end = source.indexOf("*/", i + 2);
-      if (end === -1) throw new StylesheetError("Kommentar nicht geschlossen");
+      if (end === -1) throw new StylesheetError("Unclosed comment");
       i = end + 2;
       continue;
     }
@@ -37,13 +37,13 @@ export function parseStylesheet(source: string): StyleRule[] {
   let order = 0;
   while ((match = ruleRe.exec(text)) !== null) {
     const selectors = match[1]!.split(",").map((s) => s.trim()).filter(Boolean);
-    if (selectors.length === 0) throw new StylesheetError("Selektor fehlt");
+    if (selectors.length === 0) throw new StylesheetError("Selector missing");
     const props: Record<string, string> = {};
     for (const decl of match[2]!.split(";")) {
       const trimmed = decl.trim();
       if (!trimmed) continue;
       const colon = trimmed.indexOf(":");
-      if (colon <= 0) throw new StylesheetError(`Ungültige Deklaration '${trimmed}'`);
+      if (colon <= 0) throw new StylesheetError(`Invalid declaration '${trimmed}'`);
       props[trimmed.slice(0, colon).trim()] = trimmed.slice(colon + 1).trim();
     }
     for (const selector of selectors) {
@@ -51,7 +51,7 @@ export function parseStylesheet(source: string): StyleRule[] {
     }
   }
   const rest = text.replace(ruleRe, "").trim();
-  if (rest) throw new StylesheetError(`Nicht lesbarer Teil '${rest.slice(0, 40)}'`);
+  if (rest) throw new StylesheetError(`Unreadable part '${rest.slice(0, 40)}'`);
   return rules;
 }
 
@@ -60,7 +60,7 @@ function specificityOf(selector: string): number {
   if (selector.startsWith("#")) return 3;
   if (selector.startsWith(".")) return 2;
   if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(selector)) return 1;
-  throw new StylesheetError(`Unbekannter Selektor '${selector}'`);
+  throw new StylesheetError(`Unknown selector '${selector}'`);
 }
 
 export interface StyleTarget {

@@ -1,10 +1,10 @@
-// Kantenauswahl nach Abschluss eines Knotens, Reihenfolge wie bei Fabro:
-// 1. Bedingungen, die zutreffen (höchstes weight, dann kleinste Ziel-ID)
-// 2. preferred_label (Label-Vergleich ohne Kürzel)
-// 3. suggested_next_ids (erste ID mit passender Kante)
-// 4. Failure-Policy bei failed: route -> weiter, exit -> Ende, succeed -> als succeeded neu wählen
-// 5. Kanten ohne Bedingung (höchstes weight, dann kleinste Ziel-ID); nicht für gescheiterte Human-Gates
-// 6. Retry-Ziel bei failed: Knoten retry_target, fallback_retry_target, dann Graph-Werte
+// Edge selection after a node finishes, in the same order as Fabro:
+// 1. Conditions that match (highest weight, then smallest target ID)
+// 2. preferred_label (label comparison without the shortcut)
+// 3. suggested_next_ids (first ID with a matching edge)
+// 4. Failure policy on failed: route -> continue, exit -> end, succeed -> choose again as succeeded
+// 5. Edges without a condition (highest weight, then smallest target ID); not for failed human gates
+// 6. Retry target on failed: node retry_target, fallback_retry_target, then graph values
 
 import { evaluateCondition } from "./condition.ts";
 import { edgeMatchesLabel } from "./human.ts";
@@ -19,10 +19,10 @@ export interface StageOutcome {
 }
 
 export interface Selection {
-  /** nächster Knoten; fehlt, wenn der Lauf hier endet */
+  /** Next node; missing if the run ends here */
   next?: string;
   edge?: WorkflowEdge;
-  /** endgültiger Status (bei on_failure=succeed hochgestuft) */
+  /** Final status (upgraded with on_failure=succeed) */
   status: Outcome;
   reason: string;
 }
@@ -66,26 +66,26 @@ export function selectNext(
     };
     const matching = edges.filter((e) => e.condition && evaluateCondition(e.condition, scope));
     const byCondition = pickBest(matching);
-    if (byCondition) return { next: byCondition.to, edge: byCondition, status, reason: `Bedingung ${byCondition.conditionText}` };
+    if (byCondition) return { next: byCondition.to, edge: byCondition, status, reason: `condition ${byCondition.conditionText}` };
 
     if (outcome.preferredLabel) {
       const byLabel = pickBest(edges.filter((e) => edgeMatchesLabel(e, outcome.preferredLabel!)));
-      if (byLabel) return { next: byLabel.to, edge: byLabel, status, reason: `Label "${outcome.preferredLabel}"` };
+      if (byLabel) return { next: byLabel.to, edge: byLabel, status, reason: `label "${outcome.preferredLabel}"` };
     }
 
     for (const id of outcome.suggestedNextIds ?? []) {
       const bySuggestion = pickBest(edges.filter((e) => e.to === id));
-      if (bySuggestion) return { next: bySuggestion.to, edge: bySuggestion, status, reason: `Vorschlag ${id}` };
+      if (bySuggestion) return { next: bySuggestion.to, edge: bySuggestion, status, reason: `suggestion ${id}` };
     }
 
     if (!allowFallback) return undefined;
     const fallback = pickBest(edges.filter((e) => !e.conditionText));
-    if (fallback) return { next: fallback.to, edge: fallback, status, reason: "Kante ohne Bedingung" };
+    if (fallback) return { next: fallback.to, edge: fallback, status, reason: "edge without condition" };
     return undefined;
   };
 
   if (outcome.status !== "failed") {
-    return choose(outcome.status, true) ?? { status: outcome.status, reason: "keine passende Kante" };
+    return choose(outcome.status, true) ?? { status: outcome.status, reason: "no matching edge" };
   }
 
   const explicit = choose("failed", false);
@@ -93,13 +93,13 @@ export function selectNext(
 
   const policy = effectiveOnFailure(workflow, nodeId);
   if (policy === "succeed") {
-    return choose("succeeded", true) ?? { status: "succeeded", reason: "keine passende Kante" };
+    return choose("succeeded", true) ?? { status: "succeeded", reason: "no matching edge" };
   }
   if (policy === "route" && !isHuman) {
     const fallback = pickBest(edges.filter((e) => !e.conditionText));
-    if (fallback) return { next: fallback.to, edge: fallback, status: "failed", reason: "Kante ohne Bedingung" };
+    if (fallback) return { next: fallback.to, edge: fallback, status: "failed", reason: "edge without condition" };
   }
   const target = retryTarget(workflow, nodeId);
-  if (target) return { next: target, status: "failed", reason: `Retry-Ziel ${target}` };
-  return { status: "failed", reason: policy === "exit" ? "on_failure=exit" : "keine Kante für failed" };
+  if (target) return { next: target, status: "failed", reason: `retry target ${target}` };
+  return { status: "failed", reason: policy === "exit" ? "on_failure=exit" : "no edge for failed" };
 }

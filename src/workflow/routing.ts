@@ -1,5 +1,5 @@
-// Routing-Direktiven aus Agent-Antworten (Fabro output_schema="routing").
-// Gesucht wird das letzte balancierte JSON-Objekt mit mindestens einem bekannten Feld.
+// Routing directives from agent responses (Fabro output_schema="routing").
+// It looks for the last balanced JSON object with at least one known field.
 
 export type Outcome = "succeeded" | "failed" | "partially_succeeded" | "skipped";
 
@@ -15,7 +15,7 @@ export interface RoutingDirective {
 
 const ROUTING_FIELDS = ["outcome", "preferred_next_label", "failure_reason", "suggested_next_ids", "context_updates"];
 
-/** Alle balancierten {...}-Abschnitte (Strings werden beachtet), in Reihenfolge ihres Endes */
+/** All balanced {...} sections (strings are respected), in order of their end */
 export function findJsonObjects(text: string): string[] {
   const found: string[] = [];
   const stack: number[] = [];
@@ -43,25 +43,25 @@ export function findJsonObjects(text: string): string[] {
 
 export interface DirectiveResult {
   directive?: RoutingDirective;
-  /** Fehler, wenn ein Objekt mit Routing-Feldern gefunden wurde, aber falsch typisiert ist */
+  /** Error if an object with routing fields was found but is mistyped */
   error?: string;
 }
 
 export function validateDirective(obj: Record<string, unknown>): string | undefined {
   if (obj.outcome !== undefined && !OUTCOMES.includes(obj.outcome as Outcome)) {
-    return `outcome muss einer von ${OUTCOMES.join(", ")} sein`;
+    return `outcome must be one of ${OUTCOMES.join(", ")}`;
   }
   for (const key of ["preferred_next_label", "failure_reason"]) {
-    if (obj[key] !== undefined && typeof obj[key] !== "string") return `${key} muss ein String sein`;
+    if (obj[key] !== undefined && typeof obj[key] !== "string") return `${key} must be a string`;
   }
   if (obj.suggested_next_ids !== undefined) {
     if (!Array.isArray(obj.suggested_next_ids) || obj.suggested_next_ids.some((x) => typeof x !== "string")) {
-      return "suggested_next_ids muss ein Array aus Strings sein";
+      return "suggested_next_ids must be an array of strings";
     }
   }
   if (obj.context_updates !== undefined) {
     const cu = obj.context_updates;
-    if (typeof cu !== "object" || cu === null || Array.isArray(cu)) return "context_updates muss ein Objekt sein";
+    if (typeof cu !== "object" || cu === null || Array.isArray(cu)) return "context_updates must be an object";
   }
   return undefined;
 }

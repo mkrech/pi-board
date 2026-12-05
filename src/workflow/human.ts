@@ -1,14 +1,14 @@
-// Human-Gates: Optionen aus den Kanten-Labels, Tastenkürzel wie bei Fabro.
+// Human gates: options from the edge labels, shortcut keys as in Fabro.
 // Formate: "[A] Approve", "A) Approve", "A - Approve".
 
 import { type Workflow, type WorkflowEdge, outgoing, str } from "./model.ts";
 
 export interface GateOption {
-  /** Tastenkürzel in Großbuchstaben, falls vorhanden */
+  /** Shortcut key in uppercase, if present */
   key?: string;
-  /** Label ohne Kürzel */
+  /** Label without the shortcut */
   text: string;
-  /** vollständiges Kanten-Label */
+  /** Full edge label */
   label: string;
   to: string;
 }
@@ -16,7 +16,7 @@ export interface GateOption {
 export interface Gate {
   question: string;
   options: GateOption[];
-  /** Ziel der freeform-Kante, falls vorhanden */
+  /** Target of the freeform edge, if present */
   freeformTo?: string;
   questionType: string;
 }
@@ -32,7 +32,7 @@ export function parseAccelerator(label: string): { key?: string; text: string } 
   return { text: trimmed };
 }
 
-/** Normalisiert Labels für den Vergleich: Kürzel weg, getrimmt, klein */
+/** Normalizes labels for comparison: shortcut removed, trimmed, lowercase */
 export function normalizeLabel(label: string): string {
   return parseAccelerator(label).text.toLowerCase();
 }
@@ -47,7 +47,7 @@ export function buildGate(workflow: Workflow, nodeId: string): Gate {
       freeformTo = edge.to;
       continue;
     }
-    if (edge.conditionText) continue; // z. B. outcome=failed für Timeouts
+    if (edge.conditionText) continue; // e.g. outcome=failed for timeouts
     const label = edge.label ?? edge.to;
     const { key, text } = parseAccelerator(label);
     options.push({ ...(key ? { key } : {}), text, label, to: edge.to });
@@ -59,7 +59,7 @@ export function buildGate(workflow: Workflow, nodeId: string): Gate {
   return gate;
 }
 
-/** Findet eine Option zu einer Eingabe: Kürzel oder Label-Text (ohne Groß-/Kleinschreibung) */
+/** Finds the option for an input: shortcut or label text (case-insensitive) */
 export function matchOption(gate: Gate, input: string): GateOption | undefined {
   const trimmed = input.trim();
   if (!trimmed) return undefined;

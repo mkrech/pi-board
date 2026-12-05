@@ -1,4 +1,4 @@
-// Workflow-Modell: aus dem DOT-Graph abgeleitete Knotentypen und typisierte Attribute.
+// Workflow model: node types and typed attributes derived from the DOT graph.
 
 import type { Attrs, DotGraph } from "../dot/parse.ts";
 import { type ConditionAst, parseCondition } from "./condition.ts";
@@ -16,7 +16,7 @@ export type NodeType =
   | "wait"
   | "stack.manager_loop";
 
-/** Knotentypen, die pi-board in Version 1 ausführen kann */
+/** Node types that pi-board can execute in version 1 */
 export const SUPPORTED_TYPES: ReadonlySet<NodeType> = new Set([
   "start",
   "exit",
@@ -64,13 +64,13 @@ export type OnFailure = "route" | "exit" | "succeed";
 export interface WorkflowNode {
   id: string;
   type: NodeType;
-  /** Shape für Stylesheet-Selektoren (explizit oder aus dem Typ abgeleitet) */
+  /** Shape for stylesheet selectors (explicit or derived from the type) */
   shape: string;
   label: string;
   classes: string[];
   attrs: Attrs;
   line: number;
-  /** Rohwert des type-Attributs, falls unbekannt (für die Validierung) */
+  /** Raw value of the type attribute if unknown (for validation) */
   unknownType?: string;
 }
 
@@ -117,7 +117,7 @@ export function bool(attrs: Attrs, key: string): boolean | undefined {
 
 const DURATION_UNITS: Record<string, number> = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
 
-/** "900s", "15m", "250ms" -> Millisekunden; eine reine Zahl gilt als Sekunden */
+/** "900s", "15m", "250ms" -> milliseconds; a plain number counts as seconds */
 export function parseDuration(value: string | undefined): number | undefined {
   if (value === undefined) return undefined;
   const m = /^\s*(\d+(?:\.\d+)?)\s*(ms|s|m|h|d)?\s*$/.exec(value);

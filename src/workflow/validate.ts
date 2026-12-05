@@ -1,4 +1,4 @@
-// Validierung nach Fabros Regeln plus Grenzen von pi-board v1.
+// Validation following Fabro's rules plus pi-board v1 limits.
 
 import { type Workflow, SUPPORTED_TYPES, bool, isLlmNode, outgoing, parseDuration, str } from "./model.ts";
 import { PHASES } from "../engine/types.ts";
@@ -21,25 +21,25 @@ export function validateWorkflow(workflow: Workflow): Diagnostic[] {
   const nodes = [...workflow.nodes.values()];
   const starts = nodes.filter((n) => n.type === "start");
   const exits = nodes.filter((n) => n.type === "exit");
-  if (starts.length !== 1) error(`Genau ein Start-Knoten nötig (shape=Mdiamond), gefunden: ${starts.length}`);
-  if (exits.length !== 1) error(`Genau ein Exit-Knoten nötig (shape=Msquare), gefunden: ${exits.length}`);
+  if (starts.length !== 1) error(`Exactly one start node required (shape=Mdiamond), found: ${starts.length}`);
+  if (exits.length !== 1) error(`Exactly one exit node required (shape=Msquare), found: ${exits.length}`);
 
   for (const [id, line] of workflow.undeclared) {
-    error(`Knoten "${id}" wird in einer Kante verwendet, aber nie deklariert`, line);
+    error(`Node "${id}" is used in an edge but never declared`, line);
   }
 
   for (const edge of workflow.edges) {
     const from = workflow.nodes.get(edge.from);
     const to = workflow.nodes.get(edge.to);
-    if (to?.type === "start") error(`Kante ${edge.from} -> ${edge.to}: Start-Knoten darf keine eingehenden Kanten haben`, edge.line);
-    if (from?.type === "exit") error(`Kante ${edge.from} -> ${edge.to}: Exit-Knoten darf keine ausgehenden Kanten haben`, edge.line);
+    if (to?.type === "start") error(`Edge ${edge.from} -> ${edge.to}: the start node must not have incoming edges`, edge.line);
+    if (from?.type === "exit") error(`Edge ${edge.from} -> ${edge.to}: the exit node must not have outgoing edges`, edge.line);
     if (edge.conditionError) error(edge.conditionError, edge.line);
     const fidelity = str(edge.attrs, "fidelity");
-    if (fidelity !== undefined && !FIDELITIES.has(fidelity)) error(`Unbekannte fidelity "${fidelity}"`, edge.line);
-    if (bool(edge.attrs, "loop_restart")) warn(`loop_restart wird in v1 ignoriert (${edge.from} -> ${edge.to})`, edge.line);
+    if (fidelity !== undefined && !FIDELITIES.has(fidelity)) error(`Unknown fidelity "${fidelity}"`, edge.line);
+    if (bool(edge.attrs, "loop_restart")) warn(`loop_restart is ignored in v1 (${edge.from} -> ${edge.to})`, edge.line);
   }
 
-  // Erreichbarkeit
+  // Reachability
   const start = starts[0];
   if (start) {
     const seen = new Set<string>([start.id]);
@@ -52,7 +52,7 @@ export function validateWorkflow(workflow: Workflow): Diagnostic[] {
           queue.push(edge.to);
         }
       }
-      // Retry-Ziele zählen als erreichbar
+      // Retry targets count as reachable
       const node = workflow.nodes.get(id);
       for (const key of ["retry_target", "fallback_retry_target"]) {
         const target = node ? str(node.attrs, key) : undefined;
@@ -63,93 +63,93 @@ export function validateWorkflow(workflow: Workflow): Diagnostic[] {
       }
     }
     for (const node of nodes) {
-      if (!seen.has(node.id)) error(`Knoten "${node.id}" ist vom Start aus nicht erreichbar`, node.line);
+      if (!seen.has(node.id)) error(`Node "${node.id}" is not reachable from the start`, node.line);
     }
   }
 
   for (const node of nodes) {
     if (node.unknownType !== undefined) {
-      error(`Unbekannter Knotentyp "${node.unknownType}" bei "${node.id}"`, node.line);
+      error(`Unknown node type "${node.unknownType}" on "${node.id}"`, node.line);
       continue;
     }
     if (!SUPPORTED_TYPES.has(node.type)) {
-      error(`Knotentyp "${node.type}" (${node.id}) wird in pi-board v1 nicht unterstützt`, node.line);
+      error(`Node type "${node.type}" (${node.id}) is not supported in pi-board v1`, node.line);
     }
     const hasPrompt = node.attrs.prompt !== undefined;
     const hasScript = node.attrs.script !== undefined;
-    if (hasPrompt && hasScript) error(`"${node.id}" hat prompt und script; nur eins von beiden ist erlaubt`, node.line);
-    if (isLlmNode(node) && !hasPrompt) error(`LLM-Knoten "${node.id}" braucht ein prompt-Attribut`, node.line);
-    if (node.type === "command" && !hasScript) error(`Command-Knoten "${node.id}" braucht ein script-Attribut`, node.line);
+    if (hasPrompt && hasScript) error(`"${node.id}" has both prompt and script; only one of them is allowed`, node.line);
+    if (isLlmNode(node) && !hasPrompt) error(`LLM node "${node.id}" needs a prompt attribute`, node.line);
+    if (node.type === "command" && !hasScript) error(`Command node "${node.id}" needs a script attribute`, node.line);
 
     const out = outgoing(workflow, node.id);
-    if (node.type !== "exit" && out.length === 0) error(`Knoten "${node.id}" hat keine ausgehende Kante`, node.line);
+    if (node.type !== "exit" && out.length === 0) error(`Node "${node.id}" has no outgoing edge`, node.line);
     if (node.type === "conditional") {
       if (out.length < 2 || !out.some((e) => e.conditionText)) {
-        error(`Conditional-Knoten "${node.id}" braucht mehrere ausgehende Kanten mit Bedingungen`, node.line);
+        error(`Conditional node "${node.id}" needs several outgoing edges with conditions`, node.line);
       }
     }
     if (node.type === "human") {
       const choices = out.filter((e) => !e.freeform && !e.conditionText);
       if (choices.length === 0 && !out.some((e) => e.freeform)) {
-        error(`Human-Gate "${node.id}" braucht mindestens eine Option (Kanten-Label) oder eine freeform-Kante`, node.line);
+        error(`Human gate "${node.id}" needs at least one option (edge label) or a freeform edge`, node.line);
       }
       for (const edge of choices) {
-        if (!edge.label) warn(`Kante ${edge.from} -> ${edge.to} am Human-Gate hat kein Label`, edge.line);
+        if (!edge.label) warn(`Edge ${edge.from} -> ${edge.to} at the human gate has no label`, edge.line);
       }
     }
 
     const fidelity = str(node.attrs, "fidelity");
-    if (fidelity !== undefined && !FIDELITIES.has(fidelity)) error(`Unbekannte fidelity "${fidelity}" bei "${node.id}"`, node.line);
+    if (fidelity !== undefined && !FIDELITIES.has(fidelity)) error(`Unknown fidelity "${fidelity}" on "${node.id}"`, node.line);
     if (str(node.attrs, "thread_id") !== undefined && (fidelity ?? str(workflow.attrs, "default_fidelity")) !== "full") {
-      error(`"${node.id}": thread_id setzt fidelity="full" voraus`, node.line);
+      error(`"${node.id}": thread_id requires fidelity="full"`, node.line);
     }
     for (const key of ["retry_target", "fallback_retry_target"]) {
       const target = str(node.attrs, key);
-      if (target !== undefined && !workflow.nodes.has(target)) error(`${key} "${target}" bei "${node.id}" existiert nicht`, node.line);
+      if (target !== undefined && !workflow.nodes.has(target)) error(`${key} "${target}" on "${node.id}" does not exist`, node.line);
     }
     const phase = str(node.attrs, "phase");
-    if (phase !== undefined && !PHASES.has(phase)) error(`Unbekannte phase "${phase}" bei "${node.id}" (erlaubt: plan, work, verify)`, node.line);
+    if (phase !== undefined && !PHASES.has(phase)) error(`Unknown phase "${phase}" on "${node.id}" (allowed: plan, work, verify)`, node.line);
     const schema = str(node.attrs, "output_schema");
     if (schema !== undefined && schema !== "routing") {
-      error(`"${node.id}": output_schema="${schema}" wird in v1 nicht unterstützt, nur "routing"`, node.line);
+      error(`"${node.id}": output_schema="${schema}" is not supported in v1, only "routing"`, node.line);
     }
-    if (str(node.attrs, "backend") === "acp") error(`"${node.id}": backend="acp" wird nicht unterstützt (pi ist das Backend)`, node.line);
-    if (str(node.attrs, "selection") === "random") warn(`"${node.id}": selection="random" wird in v1 deterministisch behandelt`, node.line);
+    if (str(node.attrs, "backend") === "acp") error(`"${node.id}": backend="acp" is not supported (pi is the backend)`, node.line);
+    if (str(node.attrs, "selection") === "random") warn(`"${node.id}": selection="random" is treated deterministically in v1`, node.line);
     if (str(node.attrs, "version") !== undefined && bool(node.attrs, "version") === undefined) {
-      error(`"${node.id}": version muss true oder false sein`, node.line);
+      error(`"${node.id}": version must be true or false`, node.line);
     }
     if (bool(node.attrs, "version") && (node.type === "human" || node.type === "conditional" || node.type === "start" || node.type === "exit")) {
-      warn(`"${node.id}": version=true wirkt nur an Agent-, Prompt- und Command-Knoten`, node.line);
+      warn(`"${node.id}": version=true only has an effect on agent, prompt and command nodes`, node.line);
     }
     const mcp = str(node.attrs, "pi.mcp");
-    if (mcp !== undefined && bool(node.attrs, "pi.mcp") === undefined) error(`"${node.id}": pi.mcp muss true oder false sein`, node.line);
+    if (mcp !== undefined && bool(node.attrs, "pi.mcp") === undefined) error(`"${node.id}": pi.mcp must be true or false`, node.line);
     if (!isLlmNode(node) && PI_RESOURCE_ATTRS.some((k) => node.attrs[k] !== undefined)) {
-      warn(`"${node.id}": pi.extensions/pi.skills/pi.mcp wirken nur auf Agent- und Prompt-Knoten`, node.line);
+      warn(`"${node.id}": pi.extensions/pi.skills/pi.mcp only apply to agent and prompt nodes`, node.line);
     }
     if (bool(node.attrs, "goal_gate") && !str(node.attrs, "retry_target") && !str(workflow.attrs, "retry_target")) {
-      error(`Goal-Gate "${node.id}" braucht ein retry_target (am Knoten oder am Graph)`, node.line);
+      error(`Goal gate "${node.id}" needs a retry_target (on the node or the graph)`, node.line);
     }
   }
 
   for (const key of ["retry_target", "fallback_retry_target"]) {
     const target = str(workflow.attrs, key);
-    if (target !== undefined && !workflow.nodes.has(target)) error(`Graph-${key} "${target}" existiert nicht`);
+    if (target !== undefined && !workflow.nodes.has(target)) error(`Graph ${key} "${target}" does not exist`);
   }
   const fidelity = str(workflow.attrs, "default_fidelity");
-  if (fidelity !== undefined && !FIDELITIES.has(fidelity)) error(`Unbekannte default_fidelity "${fidelity}"`);
+  if (fidelity !== undefined && !FIDELITIES.has(fidelity)) error(`Unknown default_fidelity "${fidelity}"`);
   if (str(workflow.attrs, "pi.mcp") !== undefined && bool(workflow.attrs, "pi.mcp") === undefined) {
-    error("Graph-Attribut pi.mcp muss true oder false sein");
+    error("Graph attribute pi.mcp must be true or false");
   }
   const budget = str(workflow.attrs, "budget");
-  if (budget !== undefined && !parseDuration(budget)) error(`budget "${budget}" ist keine Dauer (z. B. 20m, 1h)`);
+  if (budget !== undefined && !parseDuration(budget)) error(`budget "${budget}" is not a duration (e.g. 20m, 1h)`);
   if (str(workflow.attrs, "budget_steer") !== undefined && bool(workflow.attrs, "budget_steer") === undefined) {
-    error("Graph-Attribut budget_steer muss true oder false sein");
+    error("Graph attribute budget_steer must be true or false");
   }
   if (budget === undefined && workflowUsesBudgetKeys(workflow)) {
-    warn("Bedingungen nutzen internal.remaining_min/budget_exhausted, aber der Graph hat kein budget");
+    warn("Conditions use internal.remaining_min/budget_exhausted, but the graph has no budget");
   }
 
-  // Knoten eines Threads teilen eine pi-Session; nur die Ressourcen des ersten Knotens wirken
+  // Nodes of a thread share one pi session; only the first node's resources take effect
   const threads = new Map<string, string[]>();
   for (const node of nodes) {
     const t = node.type === "agent" && str(node.attrs, "fidelity") === "full" ? str(node.attrs, "thread_id") : undefined;
@@ -159,7 +159,7 @@ export function validateWorkflow(workflow: Workflow): Diagnostic[] {
   }
   for (const [t, keys] of threads) {
     if (new Set(keys).size > 1) {
-      warn(`Thread "${t}": Knoten haben unterschiedliche pi.extensions/pi.skills/pi.mcp; es gilt die Einstellung des ersten ausgeführten Knotens`);
+      warn(`Thread "${t}": nodes have different pi.extensions/pi.skills/pi.mcp; the setting of the first executed node applies`);
     }
   }
 

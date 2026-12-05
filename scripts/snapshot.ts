@@ -1,5 +1,5 @@
-// Rendert die TUI headless mit Demo-Daten und gibt die Bildschirme als Text aus (ohne ANSI).
-// Nützlich zum Prüfen des Layouts ohne echtes Terminal:  node scripts/snapshot.ts [breite] [höhe]
+// Renders the TUI headless with demo data and prints the screens as text (without ANSI).
+// Useful for checking the layout without a real terminal:  node scripts/snapshot.ts [width] [height]
 
 import type { Terminal, TUI } from "@earendil-works/pi-tui";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
@@ -15,7 +15,7 @@ const app = new BoardApp({ manager, tui, terminal, demo: true, onQuit: () => {} 
 
 const show = (label: string) => {
   const lines = app.render(width);
-  console.log(`\n===== ${label} (${lines.length} Zeilen) =====`);
+  console.log(`\n===== ${label} (${lines.length} lines) =====`);
   for (const line of lines) {
     const plain = stripTerminalSequences(line);
     console.log(`|${plain}|`);
@@ -27,12 +27,12 @@ const press = (keys: string) => app.handleInput(keys);
 
 await sleep(9000);
 show("Board");
-press("\u001b[C"); // rechts
+press("\u001b[C"); // right
 const pending = manager.list().find((r) => r.status === "waiting");
-show("Board, Spalte 2");
+show("Board, column 2");
 if (pending) {
   press("a");
-  show("Gate-Dialog");
+  show("Gate dialog");
   press("\u001b"); // esc
 }
 press("\r");
@@ -41,5 +41,5 @@ press("w");
 show("Watch");
 press("\u001b");
 press("n");
-show("Neuer Run");
+show("New run");
 process.exit(0);
