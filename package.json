@@ -1,0 +1,28 @@
+{
+  "name": "pi-board",
+  "version": "0.1.0",
+  "description": "Kanban-TUI, die Fabro-Workflows (DOT) mit dem pi coding agent ausführt",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "bin": {
+    "pi-board": "./bin/pi-board.ts"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node bin/pi-board.ts",
+    "demo": "node bin/pi-board.ts --demo",
+    "check": "node bin/pi-board.ts check",
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@earendil-works/pi-tui": "1.6.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2"
+  }
+}

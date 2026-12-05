@@ -1,0 +1,14 @@
+node_modules/
+
+# pi-board lokaler Zustand (nicht committen)
+.board/runs/
+.board/sessions/
+.board/lock
+
+# macOS
+.DS_Store
+
+# Logs und lokale Secrets
+*.log
+.env
+.env.*

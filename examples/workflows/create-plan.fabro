@@ -1,0 +1,38 @@
+// Create Plan: aus einer Spec einen Umsetzungsplan (plan.md) schreiben und fehlende Checks
+// (.board/build.sh, .board/check.sh, lint.sh sofern ein Linter verfügbar ist) anlegen, ohne Code zu ändern.
+// Der Schritt vor implement-plan, nach dem plan-Knoten aus Fabros implement-issue
+// (.fabro/workflows/implement-issue, https://github.com/fabro-sh/fabro); dort kommt der Plan aus einem
+// GitHub-Issue, hier aus einer Spec-Datei oder einem Spec-Ordner im Repo.
+//
+// Ablauf auf dem Board:
+//   1. create-plan mit spec = Pfad zur Spec, Ergebnis: plan.md neben der Spec und, falls sie fehlten,
+//      die Checks unter .board/ (vorhandene bleiben unverändert)
+//   2. Karte in Merge: mit D Plan und Checks lesen, mit m übernehmen (= Freigabe) oder mit d verwerfen
+//   3. implement-plan mit plan = Pfad zur plan.md
+// Grillen (z. B. /skill:grill-with-docs, /skill:to-spec) passiert vorher im pi-Chat.
+// Die Spec muss committet sein: der Run arbeitet im Worktree und sieht nur committete Dateien.
+
+digraph CreatePlan {
+    graph [goal="Umsetzungsplan für die Spec {{ inputs.spec }} ({{ inputs.task }})", max_node_visits=3]
+
+    start [shape=Mdiamond, label="Start"]
+    exit  [shape=Msquare, label="Exit"]
+
+    // Bricht sofort ab, wenn es die Spec nicht gibt, statt den Agenten suchen zu lassen; nennt Treffer
+    // mit gleichem Dateinamen. Keine Kante für failed: der Run scheitert mit dieser Meldung.
+    check_spec [label="Spec prüfen", shape=parallelogram, phase="plan", max_retries=0, script="@scripts/create-plan/check-spec.sh"]
+
+    write_plan [label="Plan schreiben", phase="plan", thread_id="plan", fidelity="full", prompt="@prompts/create-plan/plan.md"]
+
+    // Prüft: plan.md, .board/build.sh und .board/check.sh sind da, build/lint/check laufen auf dem jetzigen
+    // Stand grün (check mit PI_BOARD_ALLOW_NO_TESTS=1), vorhandene Checks sind unverändert, sonst nur
+    // GLOSSARY.md, ADRs und neue Check-Skripte geändert.
+    // Schlägt es fehl, überarbeitet write_plan in derselben Session (sieht die Ausgabe als Delta).
+    check_plan [label="Plan prüfen", shape=parallelogram, phase="plan", script="@scripts/create-plan/check-plan.sh"]
+
+    start -> check_spec
+    check_spec -> write_plan [condition="outcome=succeeded"]
+    write_plan -> check_plan
+    check_plan -> exit [condition="outcome=succeeded"]
+    check_plan -> write_plan
+}

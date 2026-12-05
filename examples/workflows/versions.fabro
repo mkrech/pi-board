@@ -1,0 +1,60 @@
+// Versions: früh eine kleine lauffähige v1, dann Version für Version besser, bis das Ziel erreicht,
+// das Zeitbudget aufgebraucht oder ein Stopp angefordert ist (Taste f auf der Karte).
+// Jeder grüne Check veröffentlicht eine Version (Tag run/<id>/v<n>); gemergt wird die letzte.
+// Mischung aus Fabros goal (Audit) und tikitaka-live-delivery (Budget, Versionen).
+// budget, budget_steer, version und internal.* sind pi-board-Erweiterungen, kein Fabro-Standard.
+//
+// Modell über Kiro (Extension pi-provider-kiro), in graph [...] übernehmen:
+//   model_stylesheet="* { model: kiro/claude-sonnet-5-5; reasoning_effort: high; } #audit { model: kiro/claude-opus-5-5; }"
+
+digraph Versions {
+    graph [
+        goal="{{ inputs.task }}",
+        rankdir=LR,
+        budget="20m",
+        budget_steer=true,
+        max_node_visits=40
+    ]
+
+    start [shape=Mdiamond, label="Start"]
+    exit  [shape=Msquare, label="Exit"]
+
+    subgraph cluster_build {
+        label = "Build"
+        node [thread_id="build", fidelity="full"]
+
+        next [label="Nächste Version", max_visits=12, prompt="@prompts/versions/next.md"]
+        fix  [label="Fix", max_visits=10, prompt="Die Checks schlagen fehl. Behebe die Ursache anhand der Ausgabe oben, ohne neue Funktionen anzufangen. Tests nur ändern, wenn sie nachweislich falsch sind."]
+    }
+
+    // Jeder grüne Check ist eine Version
+    checks [
+        label="Checks",
+        version=true,
+        timeout="15m",
+        script="@scripts/check.sh"
+    ]
+
+    // Eigene Session: prüft unabhängig und schlägt die nächste Version vor
+    audit [label="Audit", output_schema="routing", output_retries=2, max_visits=12, prompt="@prompts/versions/audit.md"]
+
+    start -> next -> checks
+
+    // Zeit um oder Stopp: nach grüner Version enden, bei roten Checks ebenfalls (letzte Version bleibt)
+    checks -> exit  [label="Zeit um", condition="outcome=succeeded && internal.budget_exhausted || outcome=succeeded && internal.stop_requested", weight=2]
+    checks -> exit  [label="Zeit um (rot)", condition="outcome=failed && internal.budget_exhausted && internal.version_count > 0 || outcome=failed && internal.stop_requested && internal.version_count > 0", weight=2]
+    checks -> audit [condition="outcome=succeeded", weight=1]
+    checks -> fix
+    fix -> checks
+
+    audit -> exit [label="Ziel erreicht", condition="context.goal_status=complete", weight=2]
+    audit -> exit [label="Zeit um", condition="internal.budget_exhausted || internal.stop_requested", weight=2]
+    audit -> next [label="Nächste Version"]
+
+    // Optional: vor jeder neuen Version selbst entscheiden und Feedback geben.
+    // Dafür "audit -> next" ersetzen durch:
+    //   more [shape=hexagon, label="Weitere Version?"]
+    //   audit -> more [label="Nächste Version"]
+    //   more -> next [label="[W] Weiter", freeform=true]
+    //   more -> exit [label="[S] Stopp"]
+}

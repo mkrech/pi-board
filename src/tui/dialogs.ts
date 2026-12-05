@@ -1,0 +1,412 @@
+// Dialoge: Human-Gate bzw. pi-Frage, neuer Run, Bestätigung.
+
+import { Input, matchesKey } from "@earendil-works/pi-tui";
+import type { WorkflowInfo } from "../board/manager.ts";
+import type { PendingQuestion, QuestionAnswer, RunState } from "../engine/types.ts";
+import { outgoing, startNode } from "../workflow/model.ts";
+import { box, c, fit, sanitize, wrapText } from "./draw.ts";
+
+export interface Dialog {
+  render(width: number, height: number): string[];
+  handleInput(data: string): void;
+}
+
+function dialogWidth(width: number, max: number): number {
+  return Math.max(30, Math.min(max, width - 4));
+}
+
+function inputLine(input: Input, width: number): string {
+  return input.render(Math.max(1, width))[0] ?? "";
+}
+
+function printable(data: string): boolean {
+  return data.length === 1 && data >= " " && data !== "\u007f";
+}
+
+// ------------------------------------------------------------------ Gate / Frage
+
+export class QuestionDialog implements Dialog {
+  private readonly run: RunState;
+  private readonly question: PendingQuestion;
+  private readonly onSubmit: (answer: QuestionAnswer) => void;
+  private readonly onClose: () => void;
+  private readonly note = new Input({ prompt: "" });
+  private selected = 0;
+  private focus: "options" | "note";
+  private detailScroll = 0;
+  private readonly choices: { key?: string; text: string; value?: string; freeText?: boolean }[];
+
+  constructor(run: RunState, question: PendingQuestion, onSubmit: (answer: QuestionAnswer) => void, onClose: () => void) {
+    this.run = run;
+    this.question = question;
+    this.onSubmit = onSubmit;
+    this.onClose = onClose;
+    this.choices = question.options.map((o) => ({ ...(o.key ? { key: o.key } : {}), text: o.text, value: o.value }));
+    if (question.freeform && this.choices.length > 0) this.choices.push({ text: "Freitext senden", freeText: true });
+    this.focus = this.choices.length === 0 ? "note" : "options";
+    if (question.kind === "extension" && question.method === "editor" && question.details) this.note.setValue(question.details);
+  }
+
+  private submit(): void {
+    const note = this.note.getValue().trim();
+    if (this.choices.length === 0) {
+      this.onSubmit({ text: note });
+      return;
+    }
+    const choice = this.choices[this.selected];
+    if (!choice) return;
+    if (choice.freeText) {
+      if (!note) {
+        this.focus = "note";
+        return;
+      }
+      this.onSubmit({ text: note });
+      return;
+    }
+    this.onSubmit({ value: choice.value!, ...(note ? { text: note } : {}) });
+  }
+
+  handleInput(data: string): void {
+    if (matchesKey(data, "escape")) {
+      if (this.focus === "note" && this.choices.length > 0) {
+        this.focus = "options";
+        return;
+      }
+      this.onClose();
+      return;
+    }
+    if (matchesKey(data, "pageDown")) {
+      this.detailScroll += 5;
+      return;
+    }
+    if (matchesKey(data, "pageUp")) {
+      this.detailScroll = Math.max(0, this.detailScroll - 5);
+      return;
+    }
+    if (matchesKey(data, "tab") || matchesKey(data, "shift+tab")) {
+      if (this.choices.length > 0) this.focus = this.focus === "options" ? "note" : "options";
+      return;
+    }
+    if (matchesKey(data, "enter")) {
+      this.submit();
+      return;
+    }
+    if (this.focus === "note") {
+      this.note.handleInput(data);
+      return;
+    }
+    if (matchesKey(data, "up")) {
+      this.selected = Math.max(0, this.selected - 1);
+      return;
+    }
+    if (matchesKey(data, "down")) {
+      this.selected = Math.min(this.choices.length - 1, this.selected + 1);
+      return;
+    }
+    if (printable(data)) {
+      const idx = this.choices.findIndex((ch) => ch.key === data.toUpperCase());
+      if (idx !== -1) {
+        this.selected = idx;
+        return;
+      }
+      // Tippen ohne Kürzel springt ins Notizfeld
+      this.focus = "note";
+      this.note.handleInput(data);
+    }
+  }
+
+  render(width: number, height: number): string[] {
+    const w = dialogWidth(width, 96);
+    const inner = w - 4;
+    const q = this.question;
+    const lines: string[] = [];
+    const who = q.kind === "extension" ? c.orange("pi fragt") : c.orange("Human-Gate");
+    lines.push(`${who} ${c.gray(`· ${q.nodeId}`)}`);
+    lines.push(...wrapText(c.bold(c.white(q.title)), inner));
+    if (q.message) lines.push(...wrapText(q.message, inner));
+
+    if (q.details && !(q.kind === "extension" && q.method === "editor")) {
+      const detailLines = wrapText(sanitize(q.details.trim()), inner - 2);
+      const maxDetail = Math.max(3, Math.min(14, height - 16 - this.choices.length));
+      const maxScroll = Math.max(0, detailLines.length - maxDetail);
+      this.detailScroll = Math.min(this.detailScroll, maxScroll);
+      const shown = detailLines.slice(this.detailScroll, this.detailScroll + maxDetail);
+      const label = q.kind === "gate" ? "Ausgabe der vorigen Stage" : "Inhalt";
+      lines.push("");
+      lines.push(
+        ...box(shown, inner, {
+          border: c.darkGray,
+          title: c.gray(label),
+          ...(maxScroll > 0 ? { footer: c.gray(`PgUp/PgDn ${this.detailScroll + 1}-${this.detailScroll + shown.length}/${detailLines.length}`) } : {}),
+        }),
+      );
+    }
+
+    if (this.choices.length > 0) {
+      lines.push("");
+      this.choices.forEach((ch, i) => {
+        const active = i === this.selected;
+        const key = ch.key ? `${c.white(`[${ch.key}]`)} ` : ch.freeText ? c.gray("✎ ") : "    ";
+        const text = active ? c.bold(c.white(ch.text)) : c.gray(ch.text);
+        const marker = active ? (this.focus === "options" ? c.orange("▶ ") : c.gray("▶ ")) : "  ";
+        lines.push(`${marker}${key}${text}`);
+      });
+    }
+
+    lines.push("");
+    const noteLabel = this.choices.length === 0 ? "Antwort" : "Notiz";
+    const field = this.focus === "note" ? inputLine(this.note, inner - noteLabel.length - 4) : c.gray(this.note.getValue() || "(optional, tab)");
+    lines.push(`${this.focus === "note" ? c.orange("✎") : c.gray("✎")} ${c.gray(`${noteLabel}:`)} ${field}`);
+
+    const footer = this.choices.length > 0 ? "Kürzel/↑↓ wählen · tab Notiz · ⏎ senden · esc schließen" : "⏎ senden · esc schließen";
+    return box(lines.map((l) => ` ${l}`), w, { border: c.orange, title: c.white(`${this.run.repoName} · ${this.run.title}`), footer: c.gray(footer) });
+  }
+}
+
+// ------------------------------------------------------------------ Neuer Run
+
+export interface NewRunRequest {
+  workflowPath: string;
+  title: string;
+  inputs: Record<string, string>;
+}
+
+function pathPreview(info: WorkflowInfo): string {
+  const wf = info.load.workflow;
+  if (!wf) return "";
+  const start = startNode(wf);
+  const seen = new Set<string>();
+  const path: string[] = [];
+  let id = start?.id;
+  while (id && !seen.has(id) && path.length < 9) {
+    seen.add(id);
+    path.push(id);
+    const next = outgoing(wf, id).find((e) => !seen.has(e.to));
+    id = next?.to;
+  }
+  return path.join(" → ") + (id ? " → …" : "");
+}
+
+export class NewRunDialog implements Dialog {
+  private readonly workflows: WorkflowInfo[];
+  private readonly onSubmit: (req: NewRunRequest) => void;
+  private readonly onClose: () => void;
+  private wfIndex = 0;
+  private field = 0;
+  private readonly task = new Input({ prompt: "" });
+  private extraInputs = new Map<string, Input>();
+  private error: string | undefined;
+
+  constructor(workflows: WorkflowInfo[], onSubmit: (req: NewRunRequest) => void, onClose: () => void) {
+    this.workflows = workflows;
+    this.onSubmit = onSubmit;
+    this.onClose = onClose;
+    const firstValid = workflows.findIndex((w) => !w.load.diagnostics.some((d) => d.level === "error"));
+    this.wfIndex = Math.max(0, firstValid);
+    this.syncInputs();
+  }
+
+  private get current(): WorkflowInfo | undefined {
+    return this.workflows[this.wfIndex];
+  }
+
+  private syncInputs(): void {
+    const names = (this.current?.inputs ?? []).filter((n) => n !== "task");
+    const next = new Map<string, Input>();
+    for (const name of names) next.set(name, this.extraInputs.get(name) ?? new Input({ prompt: "" }));
+    this.extraInputs = next;
+  }
+
+  /** Felder: 0 = Workflow, 1 = Aufgabe, dann weitere Inputs */
+  private get fieldCount(): number {
+    return 2 + this.extraInputs.size;
+  }
+
+  private activeInput(): Input | undefined {
+    if (this.field === 1) return this.task;
+    if (this.field >= 2) return [...this.extraInputs.values()][this.field - 2];
+    return undefined;
+  }
+
+  private submit(): void {
+    const info = this.current;
+    if (!info) return;
+    if (info.load.diagnostics.some((d) => d.level === "error")) {
+      this.error = "Workflow hat Fehler (siehe oben)";
+      return;
+    }
+    const title = this.task.getValue().trim();
+    if (!title) {
+      this.error = "Bitte eine Aufgabe eingeben";
+      this.field = 1;
+      return;
+    }
+    const inputs: Record<string, string> = { task: title };
+    for (const [name, input] of this.extraInputs) {
+      const v = input.getValue().trim();
+      if (!v) {
+        this.error = `Bitte ${name} ausfüllen`;
+        this.field = 2 + [...this.extraInputs.keys()].indexOf(name);
+        return;
+      }
+      inputs[name] = v;
+    }
+    this.onSubmit({ workflowPath: info.path, title, inputs });
+  }
+
+  setError(message: string): void {
+    this.error = message;
+  }
+
+  handleInput(data: string): void {
+    if (matchesKey(data, "escape")) {
+      this.onClose();
+      return;
+    }
+    if (matchesKey(data, "tab") || matchesKey(data, "down")) {
+      this.field = (this.field + 1) % this.fieldCount;
+      return;
+    }
+    if (matchesKey(data, "shift+tab") || matchesKey(data, "up")) {
+      this.field = (this.field - 1 + this.fieldCount) % this.fieldCount;
+      return;
+    }
+    if (matchesKey(data, "enter")) {
+      if (this.field < this.fieldCount - 1) this.field++;
+      else this.submit();
+      return;
+    }
+    if (matchesKey(data, "ctrl+s")) {
+      this.submit();
+      return;
+    }
+    if (this.field === 0) {
+      if (matchesKey(data, "left") || matchesKey(data, "right") || data === " ") {
+        const dir = matchesKey(data, "left") ? -1 : 1;
+        this.wfIndex = (this.wfIndex + dir + this.workflows.length) % Math.max(1, this.workflows.length);
+        this.syncInputs();
+        this.error = undefined;
+      }
+      return;
+    }
+    this.error = undefined;
+    this.activeInput()?.handleInput(data);
+  }
+
+  render(width: number): string[] {
+    const w = dialogWidth(width, 90);
+    const inner = w - 4;
+    const labelW = 11;
+    const info = this.current;
+    const lines: string[] = [];
+    const mark = (i: number) => (i === this.field ? c.orange("▶ ") : "  ");
+    const label = (i: number, text: string) => (i === this.field ? c.white(fit(text, labelW)) : c.gray(fit(text, labelW)));
+
+    if (!info) {
+      lines.push(c.red("Keine Workflows gefunden."), c.gray("Lege .fabro-Dateien in .board/workflows/ an oder nutze `pi-board init`."));
+    } else {
+      const source = info.bundled ? c.darkGray(" (Beispiel)") : "";
+      const wfText = `${c.gray("◀")} ${c.bold(c.white(info.name))}${source} ${c.gray("▶")}  ${c.darkGray(`${this.wfIndex + 1}/${this.workflows.length}`)}`;
+      lines.push(`${mark(0)}${label(0, "Workflow")} ${wfText}`);
+      lines.push(`  ${" ".repeat(labelW)} ${c.gray(fit(pathPreview(info), inner - labelW - 3))}`);
+      const fieldWidth = inner - labelW - 3;
+      const taskField = this.field === 1 ? inputLine(this.task, fieldWidth) : this.task.getValue() || c.darkGray("z. B. Add rate limiting to auth endpoints");
+      lines.push(`${mark(1)}${label(1, "Aufgabe")} ${taskField}`);
+      let i = 2;
+      for (const [name, input] of this.extraInputs) {
+        const value = this.field === i ? inputLine(input, fieldWidth) : input.getValue() || c.darkGray("(Pflicht)");
+        lines.push(`${mark(i)}${label(i, name)} ${value}`);
+        i++;
+      }
+      lines.push("");
+      const errors = info.load.diagnostics.filter((d) => d.level === "error");
+      const warnings = info.load.diagnostics.filter((d) => d.level === "warning");
+      if (errors.length > 0) {
+        lines.push(c.red(`✗ ${errors.length} Fehler im Workflow:`));
+        for (const d of errors.slice(0, 5)) lines.push(...wrapText(c.red(`  ${d.line ? `Z.${d.line} ` : ""}${d.message}`), inner));
+      } else {
+        const wf = info.load.workflow!;
+        const nodes = [...wf.nodes.values()];
+        const gates = nodes.filter((n) => n.type === "human").length;
+        const llm = nodes.filter((n) => n.type === "agent" || n.type === "prompt").length;
+        lines.push(c.green(`✓ Graph gültig · ${nodes.length} Knoten · ${llm} LLM-Stages · ${gates} Human-Gates`));
+      }
+      for (const d of warnings.slice(0, 3)) lines.push(...wrapText(c.yellow(`  ⚠ ${d.message}`), inner));
+    }
+    if (this.error) lines.push("", c.red(this.error));
+    lines.push("");
+    lines.push(c.gray("←→ Workflow wählen · tab/↑↓ Feld · ⏎ weiter/starten · esc abbrechen"));
+    return box(lines.map((l) => ` ${l}`), w, { border: c.lightBlue, title: c.white("Neuer Run") });
+  }
+}
+
+// ------------------------------------------------------------------ Eingabe
+
+export class InputDialog implements Dialog {
+  private readonly title: string;
+  private readonly message: string;
+  private readonly onSubmit: (value: string) => string | undefined;
+  private readonly onClose: () => void;
+  private readonly input = new Input({ prompt: "" });
+  private error: string | undefined;
+
+  /** onSubmit gibt eine Fehlermeldung zurück, wenn die Eingabe nicht passt */
+  constructor(title: string, message: string, initial: string, onSubmit: (value: string) => string | undefined, onClose: () => void) {
+    this.title = title;
+    this.message = message;
+    this.onSubmit = onSubmit;
+    this.onClose = onClose;
+    this.input.setValue(initial);
+    this.input.focused = true;
+  }
+
+  handleInput(data: string): void {
+    if (matchesKey(data, "escape")) {
+      this.onClose();
+      return;
+    }
+    if (matchesKey(data, "enter")) {
+      this.error = this.onSubmit(this.input.getValue().trim());
+      return;
+    }
+    this.error = undefined;
+    this.input.handleInput(data);
+  }
+
+  render(width: number): string[] {
+    const w = dialogWidth(width, 70);
+    const lines = [...wrapText(this.message, w - 4), "", `${c.orange("›")} ${inputLine(this.input, w - 8)}`];
+    if (this.error) lines.push("", c.red(this.error));
+    lines.push("", c.gray("⏎ übernehmen · esc abbrechen"));
+    return box(lines.map((l) => ` ${l}`), w, { border: c.lightBlue, title: c.white(this.title) });
+  }
+}
+
+// ------------------------------------------------------------------ Bestätigung
+
+export class ConfirmDialog implements Dialog {
+  private readonly title: string;
+  private readonly message: string;
+  private readonly onYes: () => void;
+  private readonly onNo: () => void;
+  private readonly danger: boolean;
+
+  constructor(title: string, message: string, onYes: () => void, onNo: () => void, danger = false) {
+    this.title = title;
+    this.message = message;
+    this.onYes = onYes;
+    this.onNo = onNo;
+    this.danger = danger;
+  }
+
+  handleInput(data: string): void {
+    if (data === "y" || data === "Y" || data === "j" || data === "J") this.onYes();
+    else if (data === "n" || data === "N" || matchesKey(data, "escape")) this.onNo();
+  }
+
+  render(width: number): string[] {
+    const w = dialogWidth(width, 70);
+    const lines = [...wrapText(this.message, w - 4), "", c.gray("y ja · n nein")];
+    return box(lines.map((l) => ` ${l}`), w, { border: this.danger ? c.red : c.lightBlue, title: c.white(this.title) });
+  }
+}

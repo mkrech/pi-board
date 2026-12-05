@@ -1,0 +1,207 @@
+// Workflow-Modell: aus dem DOT-Graph abgeleitete Knotentypen und typisierte Attribute.
+
+import type { Attrs, DotGraph } from "../dot/parse.ts";
+import { type ConditionAst, parseCondition } from "./condition.ts";
+
+export type NodeType =
+  | "start"
+  | "exit"
+  | "agent"
+  | "prompt"
+  | "command"
+  | "human"
+  | "conditional"
+  | "parallel"
+  | "parallel.fan_in"
+  | "wait"
+  | "stack.manager_loop";
+
+/** Knotentypen, die pi-board in Version 1 ausführen kann */
+export const SUPPORTED_TYPES: ReadonlySet<NodeType> = new Set([
+  "start",
+  "exit",
+  "agent",
+  "prompt",
+  "command",
+  "human",
+  "conditional",
+]);
+
+const SHAPE_TO_TYPE: Record<string, NodeType> = {
+  Mdiamond: "start",
+  Msquare: "exit",
+  box: "agent",
+  rect: "agent",
+  rectangle: "agent",
+  tab: "prompt",
+  parallelogram: "command",
+  hexagon: "human",
+  diamond: "conditional",
+  component: "parallel",
+  tripleoctagon: "parallel.fan_in",
+  insulator: "wait",
+  house: "stack.manager_loop",
+};
+
+const TYPE_TO_SHAPE: Record<NodeType, string> = {
+  start: "Mdiamond",
+  exit: "Msquare",
+  agent: "box",
+  prompt: "tab",
+  command: "parallelogram",
+  human: "hexagon",
+  conditional: "diamond",
+  parallel: "component",
+  "parallel.fan_in": "tripleoctagon",
+  wait: "insulator",
+  "stack.manager_loop": "house",
+};
+
+const KNOWN_TYPES = new Set<string>(Object.keys(TYPE_TO_SHAPE));
+
+export type OnFailure = "route" | "exit" | "succeed";
+
+export interface WorkflowNode {
+  id: string;
+  type: NodeType;
+  /** Shape für Stylesheet-Selektoren (explizit oder aus dem Typ abgeleitet) */
+  shape: string;
+  label: string;
+  classes: string[];
+  attrs: Attrs;
+  line: number;
+  /** Rohwert des type-Attributs, falls unbekannt (für die Validierung) */
+  unknownType?: string;
+}
+
+export interface WorkflowEdge {
+  from: string;
+  to: string;
+  label?: string;
+  conditionText?: string;
+  condition?: ConditionAst;
+  conditionError?: string;
+  weight: number;
+  freeform: boolean;
+  fidelity?: string;
+  threadId?: string;
+  line: number;
+  attrs: Attrs;
+}
+
+export interface Workflow {
+  name: string;
+  attrs: Attrs;
+  nodes: Map<string, WorkflowNode>;
+  edges: WorkflowEdge[];
+  undeclared: Map<string, number>;
+  sourcePath?: string;
+}
+
+export function str(attrs: Attrs, key: string): string | undefined {
+  return attrs[key]?.text;
+}
+
+export function int(attrs: Attrs, key: string): number | undefined {
+  const v = attrs[key]?.text;
+  if (v === undefined || !/^[+-]?\d+$/.test(v.trim())) return undefined;
+  return Number.parseInt(v, 10);
+}
+
+export function bool(attrs: Attrs, key: string): boolean | undefined {
+  const v = attrs[key]?.text?.trim().toLowerCase();
+  if (v === "true") return true;
+  if (v === "false") return false;
+  return undefined;
+}
+
+const DURATION_UNITS: Record<string, number> = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
+
+/** "900s", "15m", "250ms" -> Millisekunden; eine reine Zahl gilt als Sekunden */
+export function parseDuration(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const m = /^\s*(\d+(?:\.\d+)?)\s*(ms|s|m|h|d)?\s*$/.exec(value);
+  if (!m) return undefined;
+  return Number(m[1]) * DURATION_UNITS[m[2] ?? "s"]!;
+}
+
+function resolveType(id: string, attrs: Attrs): { type: NodeType; unknownType?: string } {
+  const explicit = str(attrs, "type");
+  if (explicit !== undefined) {
+    if (KNOWN_TYPES.has(explicit)) return { type: explicit as NodeType };
+    return { type: "agent", unknownType: explicit };
+  }
+  const shape = str(attrs, "shape");
+  if (shape !== undefined) return { type: SHAPE_TO_TYPE[shape] ?? "agent" };
+  if (id === "start" || id === "Start") return { type: "start" };
+  if (["exit", "Exit", "end", "End"].includes(id)) return { type: "exit" };
+  if (attrs.script !== undefined) return { type: "command" };
+  return { type: "agent" };
+}
+
+export function buildWorkflow(graph: DotGraph): Workflow {
+  const nodes = new Map<string, WorkflowNode>();
+  for (const dn of graph.nodes.values()) {
+    const { type, unknownType } = resolveType(dn.id, dn.attrs);
+    const classAttr = str(dn.attrs, "class") ?? "";
+    const classes = [
+      ...classAttr.split(/[\s,]+/).filter(Boolean),
+      ...dn.subgraphClasses,
+    ];
+    nodes.set(dn.id, {
+      id: dn.id,
+      type,
+      shape: str(dn.attrs, "shape") ?? TYPE_TO_SHAPE[type],
+      label: str(dn.attrs, "label") ?? dn.id,
+      classes: [...new Set(classes)],
+      attrs: dn.attrs,
+      line: dn.line,
+      ...(unknownType !== undefined ? { unknownType } : {}),
+    });
+  }
+
+  const edges: WorkflowEdge[] = graph.edges.map((de) => {
+    const conditionText = str(de.attrs, "condition");
+    let condition: ConditionAst | undefined;
+    let conditionError: string | undefined;
+    if (conditionText !== undefined && conditionText.trim() !== "") {
+      try {
+        condition = parseCondition(conditionText);
+      } catch (err) {
+        conditionError = (err as Error).message;
+      }
+    }
+    const edge: WorkflowEdge = {
+      from: de.from,
+      to: de.to,
+      weight: int(de.attrs, "weight") ?? 0,
+      freeform: bool(de.attrs, "freeform") ?? false,
+      line: de.line,
+      attrs: de.attrs,
+    };
+    const label = str(de.attrs, "label");
+    if (label !== undefined) edge.label = label;
+    if (conditionText !== undefined && conditionText.trim() !== "") edge.conditionText = conditionText;
+    if (condition) edge.condition = condition;
+    if (conditionError) edge.conditionError = conditionError;
+    const fidelity = str(de.attrs, "fidelity");
+    if (fidelity !== undefined) edge.fidelity = fidelity;
+    const threadId = str(de.attrs, "thread_id");
+    if (threadId !== undefined) edge.threadId = threadId;
+    return edge;
+  });
+
+  return { name: graph.name, attrs: graph.attrs, nodes, edges, undeclared: graph.undeclared };
+}
+
+export function outgoing(workflow: Workflow, nodeId: string): WorkflowEdge[] {
+  return workflow.edges.filter((e) => e.from === nodeId);
+}
+
+export function startNode(workflow: Workflow): WorkflowNode | undefined {
+  return [...workflow.nodes.values()].find((n) => n.type === "start");
+}
+
+export function isLlmNode(node: WorkflowNode): boolean {
+  return node.type === "agent" || node.type === "prompt";
+}

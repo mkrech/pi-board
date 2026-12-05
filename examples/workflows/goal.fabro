@@ -1,0 +1,62 @@
+// Goal: arbeiten, bis ein Audit das Ziel als erreicht und belegt ansieht, dann einmal alle Checks.
+// Übernommen aus Fabro (.fabro/workflows/goal, https://github.com/fabro-sh/fabro), Prompts unverändert.
+// Angepasst: goal aus der Aufgabe, Verify mit .board/check.sh statt Fabros Rust/Bun-Pipeline,
+// Audit in eigener Session, keine festen Modelle, niedrigere Limits (Fabro: work/audit je 12, Graph 30).
+//
+// Modell über Kiro (Extension pi-provider-kiro), in graph [...] übernehmen:
+//   model_stylesheet="* { model: kiro/claude-sonnet-5-5; reasoning_effort: high; } #audit { model: kiro/claude-opus-5-5; }"
+
+digraph Goal {
+    graph [
+        goal="{{ inputs.task }}",
+        rankdir=LR,
+        max_node_visits=14
+    ]
+
+    start [shape=Mdiamond, label="Start"]
+    exit  [shape=Msquare, label="Exit"]
+
+    work [
+        label="Work",
+        thread_id="goal",
+        fidelity="full",
+        max_visits=6,
+        prompt="@prompts/goal/continue.md"
+    ]
+
+    // Eigene pi-Session (Abweichung von Fabro): prüft unabhängig vom Verlauf von work,
+    // optional mit anderem Modell (#audit im Stylesheet). Feedback erreicht work über
+    // "Neu seit deiner letzten Stage".
+    audit [
+        label="Completion Audit",
+        goal_gate=true,
+        retry_target="work",
+        output_schema="routing",
+        output_retries=2,
+        max_visits=6,
+        prompt="@prompts/goal/audit.md"
+    ]
+
+    verify [
+        label="Verify",
+        shape=parallelogram,
+        timeout="15m",
+        script="@scripts/check.sh",
+        goal_gate=true,
+        retry_target="fixup"
+    ]
+
+    fixup [
+        label="Fixup",
+        prompt="The verify step failed. Read the check output from context and fix all failures. Do not weaken or delete tests to make them pass.",
+        max_visits=3
+    ]
+
+    start -> work -> audit
+    audit -> verify [label="Done", condition="outcome=succeeded"]
+    audit -> work   [label="Continue", condition="outcome=failed || preferred_label=Continue"]
+    audit -> work   [label="No clear verdict"]
+    verify -> exit  [condition="outcome=succeeded"]
+    verify -> fixup
+    fixup -> verify
+}

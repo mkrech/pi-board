@@ -1,0 +1,19 @@
+// Create Plan from Task: wie create-plan, aber aus einer freien Beschreibung im Feld "Aufgabe" statt aus
+// einer Spec-Datei. Ergebnis: .scratch/<kurzname>/plan.md (die Beschreibung steht als Abschnitt "Aufgabe"
+// darin) und fehlende Checks unter .board/; danach implement-plan mit diesem Plan.
+// Ohne Spec stellt niemand Rückfragen: die Annahmen stehen im Plan unter "Offene Punkte", beim Merge mit D lesen.
+// Prompt und Prüfskript teilt sich der Workflow mit create-plan.
+
+digraph CreatePlanFromTask {
+    graph [goal="Umsetzungsplan für: {{ inputs.task }}", max_node_visits=3]
+
+    start [shape=Mdiamond, label="Start"]
+    exit  [shape=Msquare, label="Exit"]
+
+    write_plan [label="Plan schreiben", phase="plan", thread_id="plan", fidelity="full", prompt="@prompts/create-plan/plan.md"]
+    check_plan [label="Plan prüfen", shape=parallelogram, phase="plan", script="@scripts/create-plan/check-plan.sh"]
+
+    start -> write_plan -> check_plan
+    check_plan -> exit [condition="outcome=succeeded"]
+    check_plan -> write_plan
+}
