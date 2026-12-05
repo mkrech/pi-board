@@ -1,6 +1,6 @@
 # pi-board
 
-Ein Kanban-Board im Terminal, das Workflows im Stil von [Fabro](https://docs.fabro.sh) mit dem pi coding agent ausführt. Du beschreibst den Ablauf als DOT-Graph. pi-board legt pro Run einen git-Worktree an und startet für die LLM-Stages pi-Prozesse über RPC. Die Runs erscheinen als Karten in den Spalten Working, Pending, Verify und Merge.
+Ein Kanban-Board im Terminal, das Workflows im Stil von [Fabro](https://docs.fabro.sh) mit dem pi coding agent ausführt. Du beschreibst den Ablauf als DOT-Graph. pi-board legt pro Run einen git-Worktree an und startet für die LLM-Stages pi-Prozesse über RPC. Die Runs erscheinen als Karten in den Spalten Working, Pending, Verify und Merge. Fabro nennt sein Modell eine *dark software factory* – der Mensch definiert Specs, Gates und Verifikation, den Rest übernimmt die Fabrik; pi-board bringt diesen Ansatz ins Terminal.
 
 ```
  ◆ pi-board  ~/projects/api-server                                    2 laufend · 1 warten · $0.42 +?

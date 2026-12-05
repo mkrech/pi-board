@@ -2,6 +2,8 @@
 
 Gesammelte Ideen, noch nicht umgesetzt. Reihenfolge ohne Priorität.
 
+Fabro beschreibt sein Modell als *dark software factory*: der Mensch definiert Specs, Gates und Verifikation, die Fabrik übernimmt den Rest. Die folgenden Ausbaustufen – Server, Environments und Sandboxen – sind Schritte dorthin: weg vom lokalen Prozess der TUI, hin zu Runs, die unbeaufsichtigt und isoliert weiterlaufen.
+
 ## pi-board als Server
 
 Heute leben die Runs im Prozess der TUI: Beendest du pi-board, enden auch die pi-Prozesse.
