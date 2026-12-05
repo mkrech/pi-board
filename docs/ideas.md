@@ -122,6 +122,48 @@ Security:
 - with HTTP additionally a token
 - do not expose it openly to the network; for internal repos only operate on approved machines
 
+Findings from a closer look (thought experiment, nothing built):
+
+- the TUI already talks to the rest only through `RunManager` (about 20 methods plus `subscribe`); a `RemoteRunManager` with the same interface would leave views and dialogs almost unchanged
+- protocol: JSON-RPC, one JSON message per line on a Unix socket (e.g. `.board/sock`), as pi-board already talks to pi (`src/exec/pi-rpc.ts`); requests are the manager methods, plus an event stream of state changes and log lines for the watch view
+- today `shutdown()` cancels running runs and marks them interrupted; they can be resumed, but the running pi session is gone. This is the main gain of a daemon
+- `get()` returns the runner object, not only data; the client interface must become pure data
+- new work besides the transport: starting the daemon on demand, detecting a stale socket after a crash, a protocol version check between client and server, errors sent back over the wire
+- estimate: roughly 500 to 800 lines plus tests
+
+Questions to decide first, because they shape the rest:
+
+1. **One daemon per repo or per machine?** Per repo is close to today's lock and a small step. Per machine gives one board across all repos, but has to manage worktrees, locks and sessions of several repos.
+2. **Who owns the state?** Today the run file is both storage and interface (a Herdr mod would read it too). With a daemon it would be the only source, and the file only a backup for restarts. This decides whether clients may read files or only ask the daemon.
+3. **What happens to open questions when no client is connected?** A gate simply waits until you reconnect. Better: a notification (Herdr toast, macOS). This is where a daemon really pays off: runs keep going, and you are only called when you are needed.
+
+If a Herdr mod is built (see [Workflow graph](#workflow-graph)), build the daemon first: the mod then listens to events instead of watching files.
+
+## Workflow graph
+
+Seeing a workflow as a picture: to understand and write workflows, and live during a run (which nodes are done, running, waiting, failed; sub-workflows as frames; visit counts like `verify ×2`).
+
+### Step 1: `pi-board graph`
+
+- `pi-board graph <workflow>` prints the expanded workflow as DOT: sub-workflows as `subgraph cluster_<house>`, node IDs as in the run file. Viewable with Graphviz, e.g. `pi-board graph wf.fabro | dot -Tpng | kitten icat` in Ghostty or Kitty
+- `pi-board graph --json` computes the layout itself and prints nodes with positions, edges and frames. pi-board's workflows are simple: a top-down chain ranked by depth (back edges ignored), loop nodes like `fixup` or `fix_ci` in a side column, back edges as arcs at the edge, sub-workflows as frames around their rows. About 100 to 150 lines, no dependency, deterministic and testable. Limit: many parallel branches that join again (crossing minimization is what Graphviz does better); check how branched `bugfix` and `create-plan` are
+- about 50 lines for DOT, plus the layout for `--json`
+
+### Step 2: live view as a Herdr mod
+
+Herdr-app mods are panels beside the terminals, written in JavaScript with gpui-kit and drawn natively (no web view). [herdr-powertools](https://github.com/stefanoginella/herdr-powertools) draws a Git graph with the same building blocks a workflow graph needs:
+
+- boxes as absolutely positioned `div()`s, edges with `PathBuilder` (lines, Bézier curves) and `window.paint_path`
+- `watchFolder(".board/runs")` in a loop for live updates, `exec` to run `pi-board graph --json` once per workflow, `theme()` for colors that follow the Herdr theme
+
+Sketch: `mod.json` with `"place": "right"`; `main.js` reads the newest run file, takes the layout from `pi-board graph --json` and colors nodes by status (done, running, waiting, failed, not reached), highlights the last taken edge and draws sub-workflows as frames. The layout lives in pi-board (TypeScript, tested), the mod only draws. Unverified: how text goes into a `div`, the exact `exec` result and `cubic_bezier_to` argument order, scaling to the panel width; check with `herdr-app check` and the type files `gpui-kit.d.ts` and `herdr.d.ts`.
+
+### Alternatives considered
+
+- **Browser page** (`pi-board graph --live`, `node:http` plus SSE, Graphviz layout once, only colors change): clickable nodes and one tab per run, but a server of its own and a separate window
+- **Image in the TUI** via the Kitty graphics protocol (Ghostty, Kitty, WezTerm) or iTerm2: pi-tui already has an `Image` component with protocol detection. Kitty accepts only PNG and raw pixels, not SVG, so Graphviz (`dot -Tpng`) is required; image lines cannot sit inside the framed boxes of the views and need a full-screen view of their own; only one run at a time
+- **Not chosen for now:** the detail view already shows the same information as a list. A graph mainly helps when writing and understanding workflows, less while watching a run
+
 ## Environments and sandboxes (modeled on Fabro)
 
 Today every run runs without isolation in a worktree on the host (corresponds to Fabro's `local`). pi and command nodes have the user's permissions.
