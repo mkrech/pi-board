@@ -141,7 +141,7 @@ export function tokenize(source: string): Token[] {
       tokens.push({ kind: "word", text, line: startLine, column: startCol });
       continue;
     }
-    throw new DotParseError(`Unerwartetes Zeichen '${ch}'`, startLine, startCol);
+    throw new DotParseError(`Unexpected character '${ch}'`, startLine, startCol);
   }
   tokens.push({ kind: "eof", text: "", line, column: col });
   return tokens;
@@ -177,7 +177,7 @@ export function parseDot(source: string): DotGraph {
   };
   const expectPunct = (p: string) => {
     const tok = next();
-    if (tok.kind !== "punct" || tok.text !== p) fail(`'${p}' erwartet, '${tok.text || "Dateiende"}' gefunden`, tok);
+    if (tok.kind !== "punct" || tok.text !== p) fail(`'${p}' expected, found '${tok.text || "end of file"}'`, tok);
   };
   const isPunct = (p: string, tok = peek()) => tok.kind === "punct" && tok.text === p;
   const isWord = (w: string, tok = peek()) => tok.kind === "word" && tok.text.toLowerCase() === w;
@@ -193,7 +193,7 @@ export function parseDot(source: string): DotGraph {
   // Header: digraph Name {
   if (isWord("strict")) fail("'strict' is not supported");
   if (isWord("graph")) fail("Only 'digraph' is supported, not 'graph'");
-  if (!isWord("digraph")) fail("'digraph' erwartet");
+  if (!isWord("digraph")) fail("'digraph' expected");
   next();
   const nameTok = peek();
   if (nameTok.kind === "word" || nameTok.kind === "string") {
@@ -223,7 +223,7 @@ export function parseDot(source: string): DotGraph {
         expectPunct("=");
         attrs[keyTok.text] = parseValue();
         if (isPunct(",") || isPunct(";")) next();
-        if (peek().kind === "eof") fail("']' erwartet");
+        if (peek().kind === "eof") fail("']' expected");
       }
       next();
     }
@@ -260,7 +260,7 @@ export function parseDot(source: string): DotGraph {
 
   const parseStatements = (): void => {
     while (!isPunct("}")) {
-      if (peek().kind === "eof") fail("'}' erwartet");
+      if (peek().kind === "eof") fail("'}' expected");
       if (isPunct(";")) {
         next();
         continue;

@@ -38,5 +38,5 @@ const prompt =
 const result = await session.prompt(prompt);
 console.log(`Response (${Date.now() - started} ms, aborted=${result.aborted}):\n${result.text}`);
 await session.close();
-console.log(`geschlossen, Verzeichnis ${dir}`);
+console.log(`closed, directory ${dir}`);
 process.exit(0);

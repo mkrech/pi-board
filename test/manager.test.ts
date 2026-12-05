@@ -254,7 +254,7 @@ describe("RunManager with git", () => {
     });
     const first = new RunManager({ repo, executors: hanging });
     const mini = first.listWorkflows().find((w) => w.name === "Mini")!;
-    const state = await first.createRun(mini.path, "Fortsetzen", { task: "Fortsetzen" });
+    const state = await first.createRun(mini.path, "Resume", { task: "Resume" });
     await waitFor(() => state.currentNode === "implement");
     await first.shutdown();
 

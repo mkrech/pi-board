@@ -405,7 +405,7 @@ describe("pi resources", () => {
     const { diagnostics } = loadWorkflowSource(`digraph V {
       start [shape=Mdiamond] exit [shape=Msquare]
       a [prompt="a", thread_id="t", fidelity="full", "pi.extensions"="none"]
-      b [prompt="b", thread_id="t", fidelity="full", "pi.mcp"=nein]
+      b [prompt="b", thread_id="t", fidelity="full", "pi.mcp"=maybe]
       c [script="true", "pi.skills"="none"]
       start -> a -> b -> c -> exit }`);
     const text = diagnostics.map((d) => `${d.level}: ${d.message}`).join("\n");

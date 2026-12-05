@@ -488,7 +488,7 @@ export class WorkflowRunner {
       } catch (err) {
         if (err instanceof CancelledError || this.cancelled) throw new CancelledError();
         lastError = err as Error;
-        this.log({ kind: "error", text: `${node.id}: ${lastError.message}${attempt < attempts ? " – neuer Versuch" : ""}` });
+        this.log({ kind: "error", text: `${node.id}: ${lastError.message}${attempt < attempts ? " – retrying" : ""}` });
         if (attempt < attempts) await new Promise((r) => setTimeout(r, Math.min(5000, 500 * 2 ** (attempt - 1))));
       }
     }
@@ -678,7 +678,7 @@ export class WorkflowRunner {
         request.method === "select"
           ? (request.options ?? []).map((o) => ({ text: o, value: o }))
           : request.method === "confirm"
-            ? [{ key: "Y", text: "Ja", value: "yes" }, { key: "N", text: "Nein", value: "no" }]
+            ? [{ key: "Y", text: "Yes", value: "yes" }, { key: "N", text: "No", value: "no" }]
             : [],
       freeform: request.method === "input" || request.method === "editor",
       method: request.method,

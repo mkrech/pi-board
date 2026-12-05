@@ -35,11 +35,11 @@ while (state.status === "running" || state.status === "waiting") await new Promi
 clearInterval(timer);
 console.log(`\nStatus: ${state.status}${state.error ? ` (${state.error})` : ""}`);
 console.log(state.history.map((s) => `${s.nodeId}:${s.status}${s.summary ? `(${s.summary})` : ""}`).join(" → "));
-console.log(`Tokens ${state.stats.tokens}, Kosten $${state.stats.cost.toFixed(4)}, Diff ${JSON.stringify(state.diff)}`);
+console.log(`Tokens ${state.stats.tokens}, cost $${state.stats.cost.toFixed(4)}, Diff ${JSON.stringify(state.diff)}`);
 console.log(execFileSync("git", ["log", "--oneline", "main..HEAD"], { cwd: state.worktree, encoding: "utf8" }));
 if (state.status === "succeeded") {
   await manager.merge(state.id);
-  console.log(`gemergt: ${git("log", "-1", "--format=%s").trim()}`);
+  console.log(`merged: ${git("log", "-1", "--format=%s").trim()}`);
   console.log(`hello.txt in main: ${JSON.stringify(execFileSync("cat", ["hello.txt"], { cwd: repo, encoding: "utf8" }))}`);
 }
 console.log(`Repo: ${repo}`);

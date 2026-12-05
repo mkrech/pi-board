@@ -124,7 +124,7 @@ export class PiRpcProcess {
 
   async request(command: Json): Promise<unknown> {
     const response = await this.send(command);
-    if (response.success === false) throw new Error(String(response.error ?? `${String(command.type)} fehlgeschlagen`));
+    if (response.success === false) throw new Error(String(response.error ?? `${String(command.type)} failed`));
     return response.data;
   }
 

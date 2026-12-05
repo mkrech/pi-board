@@ -1,7 +1,7 @@
 {
   "name": "pi-board",
   "version": "0.1.0",
-  "description": "Kanban-TUI, die Fabro-Workflows (DOT) mit dem pi coding agent ausführt",
+  "description": "Kanban TUI that runs Fabro workflows (DOT) with the pi coding agent",
   "type": "module",
   "private": true,
   "license": "MIT",
