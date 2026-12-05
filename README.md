@@ -13,10 +13,6 @@ A Kanban board in the terminal that runs workflows in the style of [Fabro](https
 └────────────────────────────┘ └────────────────────────────┘ └────────────────────────────┘
 ```
 
-This is what the board looks like in demo mode (`--demo`):
-
-![pi-board in demo mode: cards in the Working, Pending and Verify columns](docs/example.png)
-
 ## Quick start
 
 You need Node ≥ 22.18, git, and a configured pi (`pi` in PATH).
