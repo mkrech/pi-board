@@ -55,6 +55,64 @@ export function render(text: string, scope: TemplateScope, quote?: (value: strin
   return out;
 }
 
+const PLACEHOLDER_AT = new RegExp(PLACEHOLDER_RE.source, "y");
+
+/**
+ * Placeholders that stand inside '…' or "…" in a shell script. pi-board quotes every placeholder
+ * value itself (shellQuote); inside quotes that quoting is undone: in "…" the single quotes are
+ * literal, and '{{ x }}' becomes ''value'', i.e. the value unquoted. $(…) in the value then runs.
+ * A simple scanner for sh: quotes, backslash escapes and # comments; it does not know heredocs
+ * or nested $(…) and may therefore warn about a placeholder that is in fact safe.
+ */
+export function placeholdersInShellQuotes(script: string): string[] {
+  const found: string[] = [];
+  let quote: "'" | '"' | undefined;
+  let wordStart = true;
+  let i = 0;
+  while (i < script.length) {
+    if (script.startsWith("{{", i)) {
+      PLACEHOLDER_AT.lastIndex = i;
+      const m = PLACEHOLDER_AT.exec(script);
+      if (m) {
+        if (quote) found.push(m[1]!);
+        i += m[0].length;
+        wordStart = false;
+        continue;
+      }
+    }
+    const ch = script[i]!;
+    if (quote === "'") {
+      if (ch === "'") quote = undefined;
+      i++;
+      continue;
+    }
+    if (ch === "\\") {
+      i += 2;
+      wordStart = false;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '"') quote = undefined;
+      i++;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      wordStart = false;
+      i++;
+      continue;
+    }
+    if (ch === "#" && wordStart) {
+      const nl = script.indexOf("\n", i);
+      i = nl === -1 ? script.length : nl;
+      continue;
+    }
+    wordStart = /[\s;&|()<>]/.test(ch);
+    i++;
+  }
+  return [...new Set(found)];
+}
+
 /** Quoting for sh: one argument in single quotes */
 export function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;

@@ -5,6 +5,7 @@ import { PHASES } from "../engine/types.ts";
 import { PI_RESOURCE_ATTRS } from "./pi-resources.ts";
 import { parseStylesheet } from "./stylesheet.ts";
 import { parseCondition } from "./condition.ts";
+import { placeholdersInShellQuotes } from "./template.ts";
 
 export interface Diagnostic {
   level: "error" | "warning";
@@ -81,6 +82,17 @@ export function validateWorkflow(workflow: Workflow): Diagnostic[] {
     if (hasPrompt && hasScript) error(`"${node.id}" has both prompt and script; only one of them is allowed`, node.line);
     if (isLlmNode(node) && !hasPrompt) error(`LLM node "${node.id}" needs a prompt attribute`, node.line);
     if (node.type === "command" && !hasScript) error(`Command node "${node.id}" needs a script attribute`, node.line);
+    if (hasScript && str(node.attrs, "language") !== "python") {
+      const quoted = placeholdersInShellQuotes(str(node.attrs, "script") ?? "");
+      if (quoted.length > 0) {
+        warn(
+          `"${node.id}": ${quoted.map((n) => `{{ ${n} }}`).join(", ")} stands inside quotes in the script. ` +
+            "pi-board quotes placeholder values itself; inside '…' or \"…\" that no longer protects, so $(…) in the value would run. " +
+            "Remove the quotes around the placeholder (e.g. spec={{ inputs.spec }}).",
+          node.line,
+        );
+      }
+    }
 
     const out = outgoing(workflow, node.id);
     if (node.type !== "exit" && out.length === 0) error(`Node "${node.id}" has no outgoing edge`, node.line);

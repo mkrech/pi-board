@@ -6,10 +6,11 @@ import { join } from "node:path";
 import type { CommandOptions, CommandResult, Executors } from "../engine/types.ts";
 import { commitAll, headCommit, tagHead } from "./git.ts";
 import { PiSession } from "./pi-rpc.ts";
+import { KILL_GRACE_MS, signalProcessGroup } from "./process-group.ts";
+
+export { KILL_GRACE_MS };
 
 const MAX_OUTPUT = 200_000;
-/** Grace period between SIGTERM and SIGKILL when a command is stopped */
-export const KILL_GRACE_MS = 5_000;
 
 export function runShell(options: CommandOptions): Promise<CommandResult> {
   return new Promise((resolve) => {
@@ -19,6 +20,7 @@ export function runShell(options: CommandOptions): Promise<CommandResult> {
     // running, and they keep stdout/stderr open, so "close" would wait for them.
     const child = spawn(cmd, args, {
       cwd: options.cwd,
+      // PI_BOARD last: the marker cannot be overridden (same order as for pi in pi-rpc.ts)
       env: { ...process.env, ...options.env, PI_BOARD: "1" },
       stdio: ["ignore", "pipe", "pipe"],
       detached: true,
@@ -26,14 +28,7 @@ export function runShell(options: CommandOptions): Promise<CommandResult> {
     let output = "";
     let timedOut = false;
     let killTimer: NodeJS.Timeout | undefined;
-    const signalGroup = (sig: NodeJS.Signals) => {
-      if (child.pid === undefined) return;
-      try {
-        process.kill(-child.pid, sig);
-      } catch {
-        // group already gone
-      }
-    };
+    const signalGroup = (sig: NodeJS.Signals) => void signalProcessGroup(child.pid, sig);
     const stop = () => {
       if (killTimer) return;
       signalGroup("SIGTERM");

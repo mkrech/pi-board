@@ -6,6 +6,7 @@ import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
 import type { LlmResult, LlmSession, LlmSessionOptions, RunStats, UiRequest } from "../engine/types.ts";
+import { KILL_GRACE_MS, signalProcessGroup } from "./process-group.ts";
 
 export interface PiRpcOptions {
   /** pi command, default "pi" (override with PI_BOARD_PI) */
@@ -59,8 +60,11 @@ export class PiRpcProcess {
     const command = this.options.command ?? process.env.PI_BOARD_PI ?? "pi";
     const child = spawn(command, ["--mode", "rpc", ...this.options.args], {
       cwd: this.options.cwd,
-      env: { ...process.env, PI_BOARD: "1", ...this.options.env },
+      // PI_BOARD last: the marker cannot be overridden (same order as for commands in local.ts)
+      env: { ...process.env, ...this.options.env, PI_BOARD: "1" },
       stdio: ["pipe", "pipe", "pipe"],
+      // own process group, so stop() also ends what pi's tools started (dev servers, watchers)
+      detached: true,
     });
     this.child = child;
     child.stderr.on("data", (d: Buffer) => {
@@ -128,21 +132,36 @@ export class PiRpcProcess {
     return response.data;
   }
 
+  /**
+   * End pi and everything in its process group (processes its tools started). Called when a
+   * stage or run ends and on cancel; background processes of a session do not outlive it.
+   */
   async stop(): Promise<void> {
     const child = this.child;
-    if (!child || child.exitCode !== null) return;
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(() => {
-        child.kill("SIGKILL");
-        resolve();
-      }, 5000);
-      child.once("exit", () => {
-        clearTimeout(timer);
-        resolve();
+    if (!child) return;
+    const signal = (sig: NodeJS.Signals) => {
+      if (!signalProcessGroup(child.pid, sig) && child.exitCode === null && child.signalCode === null) child.kill(sig);
+    };
+    if (child.exitCode === null && child.signalCode === null) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          signal("SIGKILL");
+          resolve();
+        }, KILL_GRACE_MS);
+        child.once("exit", () => {
+          clearTimeout(timer);
+          resolve();
+        });
+        child.stdin.end();
+        signal("SIGTERM");
       });
-      child.stdin.end();
-      child.kill("SIGTERM");
-    });
+    } else {
+      // pi is gone already, but processes its tools started may still run in its group
+      signalProcessGroup(child.pid, "SIGTERM");
+    }
+    // whatever ignores SIGTERM is killed after the grace period (unref: does not delay quitting)
+    const killTimer = setTimeout(() => signalProcessGroup(child.pid, "SIGKILL"), KILL_GRACE_MS);
+    killTimer.unref();
   }
 
   private handleLine(line: string): void {
@@ -275,9 +294,14 @@ export class PiSession implements LlmSession {
   async prompt(text: string): Promise<LlmResult> {
     if (this.running) throw new Error("Session is already busy");
     this.running = true;
+    // Registered before the prompt request so no agent_settled is missed. If the request fails or
+    // pi handles the prompt itself, settled is never awaited: the listener is removed in finally,
+    // and the catch keeps a later rejection from becoming an unhandled rejection, which would end
+    // the whole board process (the await below still sees the rejection).
+    let off: () => void = () => {};
     try {
       const settled = new Promise<{ aborted: boolean }>((resolve, reject) => {
-        const off = this.proc.onEvent((event) => {
+        off = this.proc.onEvent((event) => {
           if (event.type === "agent_settled") {
             off();
             resolve({ aborted: event.aborted === true });
@@ -287,6 +311,7 @@ export class PiSession implements LlmSession {
           }
         });
       });
+      settled.catch(() => {});
       const data = (await this.proc.request({ type: "prompt", message: text })) as { disposition?: string } | undefined;
       if (data?.disposition === "handled") return { text: "", aborted: false };
       const { aborted } = await settled;
@@ -298,6 +323,7 @@ export class PiSession implements LlmSession {
       await this.refreshStats();
       return { text: lastText ?? "", aborted };
     } finally {
+      off();
       this.running = false;
     }
   }

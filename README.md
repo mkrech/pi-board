@@ -148,7 +148,7 @@ digraph Quick {
 | `output_schema="routing"` | routing JSON at the end of the response, with correction rounds |
 | `max_visits`, `max_node_visits`, `max_retries`, `on_failure`, `retry_target`, `goal_gate`, `timeout` | as in Fabro |
 | `{{ goal }}`, `{{ inputs.X }}` | placeholders; every `inputs.X` except `task` becomes its own field in the "New Run" dialog |
-| `prompt="@file.md"`, `script="@file.sh"` | file relative to the workflow file, read in at load time; in scripts, placeholders are shell-quoted |
+| `prompt="@file.md"`, `script="@file.sh"` | file relative to the workflow file, read in at load time; in scripts, placeholders are shell-quoted, so write them without quotes (`spec={{ inputs.spec }}`, not `"{{ inputs.spec }}"`); `pi-board check` warns about quoted ones |
 | `phase="plan"`, `"work"`, `"verify"` (pi-board) | column while the node runs: `plan` and `work` in Working, `verify` in Verify; from the first `verify` the card stays in Verify, except for `plan`. Without it: command nodes are `verify`, all others `work` |
 
 Command nodes and pi see the environment variables `PI_BOARD=1`, `PI_BOARD_RUN_ID`, `PI_BOARD_TITLE`, `PI_BOARD_BRANCH` and `PI_BOARD_BASE_BRANCH`. Because pi-board commits a checkpoint after every stage, a plain `git diff` is usually empty; the changes of a run are shown by `git diff "$PI_BOARD_BASE_BRANCH"...HEAD`.
