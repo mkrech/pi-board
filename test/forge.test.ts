@@ -144,6 +144,8 @@ describe("forge: pr-create.sh", () => {
   it("GitLab: opens a merge request with glab", async () => {
     const r = await run("pr-create.sh", setup("gitlab"));
     assert.equal(r.exitCode, 0, r.output);
+    // -f instead of a hand-built query: glab encodes the slash of the branch itself
+    assert.match(r.calls, /glab api projects\/:id\/merge_requests -f state=opened -f source_branch=run\/r1/);
     assert.match(r.calls, /glab mr create --source-branch run\/r1 --target-branch main --title Calculator/);
     assert.deepEqual(extractDirective(r.output).directive?.context_updates, { pr_url: "https://gitlab.example.com/o/r/-/merge_requests/5" });
   });
@@ -185,6 +187,8 @@ describe("forge: ci-wait.sh", () => {
     assert.equal(r.exitCode, 1);
     assert.match(r.output, /trace boom/);
     assert.match(r.output, /^FAIL: CI pipeline of run\/r1 failed/m);
+    assert.match(r.calls, /glab api projects\/:id\/pipelines -f ref=run\/r1 -f per_page=1/);
+    assert.match(r.calls, /glab api projects\/:id\/pipelines\/9\/jobs -f scope\[\]=failed/);
   });
 
   it("fails instead of passing if the CLI is missing, not logged in or the API fails", async () => {
