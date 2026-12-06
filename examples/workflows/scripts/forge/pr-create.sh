@@ -66,7 +66,8 @@ if [ "$forge" = github ]; then
   fi
 else
   # -f: glab puts the fields into the query and encodes them (the branch contains a slash)
-  pr=$(glab api "projects/:id/merge_requests" -f state=opened -f source_branch="$branch" 2>/dev/null | field web_url)
+  # --method GET is required: with fields glab defaults to POST (would try to create an MR)
+  pr=$(glab api "projects/:id/merge_requests" --method GET -f state=opened -f source_branch="$branch" 2>/dev/null | field web_url)
   if [ -z "$pr" ]; then
     out=$(glab mr create --source-branch "$branch" --target-branch "$base" --title "$title" --description "$(cat "$body")" --yes 2>&1)
     echo "$out"

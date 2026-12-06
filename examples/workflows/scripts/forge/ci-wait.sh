@@ -74,7 +74,8 @@ else
   i=0
   while :; do
     # -f: glab puts the fields into the query and encodes them (the branch contains a slash)
-    if ! json=$(glab api "projects/:id/pipelines" -f ref="$branch" -f per_page=1 2>&1); then
+    # --method GET is required: with fields glab defaults to POST, which would start a pipeline
+    if ! json=$(glab api "projects/:id/pipelines" --method GET -f ref="$branch" -f per_page=1 2>&1); then
       echo "$json"
       echo "FAIL: could not read the pipelines of $branch"
       exit 1
@@ -92,7 +93,7 @@ else
       failed | canceled)
         pipeline=$(printf '%s' "$json" | field id)
         echo "Pipeline $pipeline: $status"
-        jobs=$(glab api "projects/:id/pipelines/$pipeline/jobs" -f "scope[]=failed" 2>/dev/null)
+        jobs=$(glab api "projects/:id/pipelines/$pipeline/jobs" --method GET -f "scope[]=failed" 2>/dev/null)
         for job in $(printf '%s' "$jobs" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const j of JSON.parse(s||"[]"))console.log(j.id)})'); do
           echo "--- job $job (tail) ---"
           glab api "projects/:id/jobs/$job/trace" 2>&1 | tail -n 100

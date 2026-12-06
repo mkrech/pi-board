@@ -40,6 +40,15 @@ case "$(basename "$0") $1 $2" in
   "gh run view") echo "boom in job" ;;
   "glab mr create") echo "https://gitlab.example.com/o/r/-/merge_requests/5" ;;
   "glab api "*)
+    # like the real glab: with -f/-F fields the default method is POST unless --method GET
+    # (glab has no -X flag; only --method counts)
+    case " $* " in
+      *" -f "* | *" -F "* | *" --field "* | *" --raw-field "*)
+        case " $* " in
+          *" --method GET "*) ;;
+          *) echo "fake glab: unexpected POST $2"; exit 1 ;;
+        esac ;;
+    esac
     case "$2" in
       *merge_requests*) echo "[]" ;;
       *pipelines/9/jobs*) echo '[{"id":11}]' ;;
@@ -145,7 +154,7 @@ describe("forge: pr-create.sh", () => {
     const r = await run("pr-create.sh", setup("gitlab"));
     assert.equal(r.exitCode, 0, r.output);
     // -f instead of a hand-built query: glab encodes the slash of the branch itself
-    assert.match(r.calls, /glab api projects\/:id\/merge_requests -f state=opened -f source_branch=run\/r1/);
+    assert.match(r.calls, /glab api projects\/:id\/merge_requests --method GET -f state=opened -f source_branch=run\/r1/);
     assert.match(r.calls, /glab mr create --source-branch run\/r1 --target-branch main --title Calculator/);
     assert.deepEqual(extractDirective(r.output).directive?.context_updates, { pr_url: "https://gitlab.example.com/o/r/-/merge_requests/5" });
   });
@@ -187,8 +196,8 @@ describe("forge: ci-wait.sh", () => {
     assert.equal(r.exitCode, 1);
     assert.match(r.output, /trace boom/);
     assert.match(r.output, /^FAIL: CI pipeline of run\/r1 failed/m);
-    assert.match(r.calls, /glab api projects\/:id\/pipelines -f ref=run\/r1 -f per_page=1/);
-    assert.match(r.calls, /glab api projects\/:id\/pipelines\/9\/jobs -f scope\[\]=failed/);
+    assert.match(r.calls, /glab api projects\/:id\/pipelines --method GET -f ref=run\/r1 -f per_page=1/);
+    assert.match(r.calls, /glab api projects\/:id\/pipelines\/9\/jobs --method GET -f scope\[\]=failed/);
   });
 
   it("fails instead of passing if the CLI is missing, not logged in or the API fails", async () => {
