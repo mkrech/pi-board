@@ -41,11 +41,10 @@ case "$(basename "$0") $1 $2" in
   "glab mr create") echo "https://gitlab.example.com/o/r/-/merge_requests/5" ;;
   "glab api "*)
     # like the real glab: with -f/-F fields the default method is POST unless --method GET
-    # (glab has no -X flag; only --method counts)
     case " $* " in
       *" -f "* | *" -F "* | *" --field "* | *" --raw-field "*)
         case " $* " in
-          *" --method GET "*) ;;
+          *" --method GET "* | *" -X GET "*) ;;
           *) echo "fake glab: unexpected POST $2"; exit 1 ;;
         esac ;;
     esac
