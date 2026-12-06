@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { after, describe, it } from "node:test";
-import { LockError, acquireLock, lockPath, readLock } from "../src/board/lock.ts";
+import { LockError, acquireLock, lockPath, readLock, takeoverGuardPath } from "../src/board/lock.ts";
 
 const dirs: string[] = [];
 after(() => {
@@ -61,6 +62,8 @@ describe("lock per repo", () => {
     const dir = boardDir();
     acquireLock(dir).release();
     writeFileSync(lockPath(dir), "not json");
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(lockPath(dir), old, old);
     const { release } = acquireLock(dir);
     assert.equal(readLock(lockPath(dir))?.pid, process.pid);
     release();
@@ -79,5 +82,64 @@ describe("lock per repo", () => {
     writeFileSync(lockPath(dir), JSON.stringify({ pid: 1, host: "foreign", startedAt: 1 }));
     release();
     assert.equal(readLock(lockPath(dir))?.host, "foreign");
+  });
+  it("does not take over an unreadable lock that is still being written", () => {
+    const dir = boardDir();
+    acquireLock(dir).release();
+    writeFileSync(lockPath(dir), ""); // just created with wx, content not yet written
+    assert.throws(() => acquireLock(dir), (err: unknown) => err instanceof LockError && /just starting/.test(err.message));
+  });
+
+  it("does not take over while another instance holds the takeover guard", () => {
+    const dir = boardDir();
+    acquireLock(dir).release();
+    const stale = { pid: deadPid(), host: hostname(), startedAt: 1 };
+    writeFileSync(lockPath(dir), JSON.stringify(stale));
+    writeFileSync(takeoverGuardPath(lockPath(dir)), "{}"); // another instance is taking over
+    assert.throws(() => acquireLock(dir), (err: unknown) => err instanceof LockError && /just starting/.test(err.message));
+    assert.deepEqual(readLock(lockPath(dir)), stale);
+  });
+
+  it("ignores a takeover guard left over from a crash", () => {
+    const dir = boardDir();
+    acquireLock(dir).release();
+    writeFileSync(lockPath(dir), JSON.stringify({ pid: deadPid(), host: hostname(), startedAt: 1 }));
+    const guard = takeoverGuardPath(lockPath(dir));
+    writeFileSync(guard, "{}");
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(guard, old, old);
+    const { release } = acquireLock(dir);
+    assert.equal(readLock(lockPath(dir))?.pid, process.pid);
+    assert.deepEqual(readdirSync(dir), ["lock"]);
+    release();
+  });
+
+  it("only one of several instances starting together gets an orphaned lock", { timeout: 60_000 }, async () => {
+    // The old takeover (unlink by path, then wx) let 2-3 of 8 instances hold the lock at once
+    const lockModule = pathToFileURL(resolve("src/board/lock.ts")).href;
+    for (let round = 0; round < 5; round++) {
+      const dir = boardDir();
+      acquireLock(dir).release();
+      writeFileSync(lockPath(dir), JSON.stringify({ pid: deadPid(), host: hostname(), startedAt: 1 }));
+      const startAt = Date.now() + 700;
+      const worker = `
+        const { acquireLock } = await import(${JSON.stringify(lockModule)});
+        while (Date.now() < ${startAt}) {}
+        try {
+          const { release } = acquireLock(${JSON.stringify(dir)});
+          process.stdout.write("HELD");
+          await new Promise((r) => setTimeout(r, 400));
+          release();
+        } catch { process.stdout.write("NO"); }`;
+      const outputs = await Promise.all(
+        Array.from({ length: 8 }, () => new Promise<string>((done) => {
+          const child = spawn(process.execPath, ["--input-type=module", "-e", worker]);
+          let out = "";
+          child.stdout.on("data", (d) => (out += d));
+          child.on("close", () => done(out));
+        })),
+      );
+      assert.equal(outputs.filter((o) => o === "HELD").length, 1, `round ${round}: ${outputs.join(",")}`);
+    }
   });
 });
