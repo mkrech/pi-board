@@ -77,6 +77,26 @@ if [ "$forge" = github ]; then
     echo "CI green"
     green
   fi
+  # --watch also fails on errors of gh itself (login expired, network, API). Only checks in the
+  # bucket fail or cancel count as a red CI (canceled as on GitLab); anything else ends the run
+  # without the ci_red label, so it does not reach the fix stage.
+  checks=$(gh pr checks "$branch" --json name,bucket 2>&1)
+  verdict=$(printf '%s' "$checks" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let j;try{j=JSON.parse(s)}catch{j=null}if(!Array.isArray(j)){console.log("error");return}const b=j.map(c=>c&&c.bucket);console.log(b.some(x=>x==="fail"||x==="cancel")?"red":b.some(x=>x==="pending")?"pending":"green")})')
+  case "$verdict" in
+    green)
+      echo "CI green (all checks passed after gh pr checks --watch failed)"
+      green
+      ;;
+    pending)
+      echo "FAIL: gh pr checks --watch failed while checks of $branch are still running (see gh output above)"
+      exit 1
+      ;;
+    error)
+      echo "$checks"
+      echo "FAIL: gh pr checks --watch failed and the checks of $branch could not be read"
+      exit 1
+      ;;
+  esac
   run=$(gh run list --branch "$branch" --status failure --limit 1 --json databaseId 2>/dev/null | field databaseId)
   if [ -n "$run" ]; then
     echo "--- failed jobs of run $run (tail) ---"

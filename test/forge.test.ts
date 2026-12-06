@@ -33,6 +33,11 @@ case "$(basename "$0") $1 $2" in
   "gh pr checks")
     case "$*" in
       *--watch*) echo "ci  fail"; exit "\${FAKE_WATCH_EXIT:-0}" ;;
+      *bucket*)
+        if [ -n "$FAKE_BUCKETS_ERROR" ]; then echo "$FAKE_BUCKETS_ERROR"; exit 1; fi
+        # like the real gh: exit 1 when a check failed, even with --json
+        buckets=\${FAKE_BUCKETS:-'[{"name":"ci","bucket":"fail"}]'}
+        echo "$buckets"; exit 1 ;;
       *)
         if [ -n "$FAKE_CHECKS_ERROR" ]; then echo "$FAKE_CHECKS_ERROR"; exit 1; fi
         echo "\${FAKE_CHECKS:-[]}" ;;
@@ -191,6 +196,42 @@ describe("forge: ci-wait.sh", () => {
     assert.match(r.output, /boom in job/);
     assert.match(r.output, /^FAIL: CI checks of run\/r1 failed/m);
     assert.equal(lastLine(r.output), RED);
+    assert.match(r.calls, /gh pr checks run\/r1 --json name,bucket/);
+  });
+
+  it("GitHub: canceled checks count as red, as on GitLab", async () => {
+    const r = await run("ci-wait.sh", setup("github"), {
+      FAKE_CHECKS: '[{"name":"ci"}]', FAKE_WATCH_EXIT: "1", FAKE_BUCKETS: '[{"name":"ci","bucket":"cancel"}]',
+    });
+    assert.equal(r.exitCode, 1);
+    assert.equal(lastLine(r.output), RED);
+  });
+
+  it("GitHub: an error of gh during --watch is not a red CI", async () => {
+    const pending = await run("ci-wait.sh", setup("github"), {
+      FAKE_CHECKS: '[{"name":"ci"}]', FAKE_WATCH_EXIT: "1", FAKE_BUCKETS: '[{"name":"ci","bucket":"pending"}]',
+    });
+    assert.equal(pending.exitCode, 1);
+    assert.match(pending.output, /^FAIL: gh pr checks --watch failed while checks of run\/r1 are still running/m);
+
+    const unreadable = await run("ci-wait.sh", setup("github"), {
+      FAKE_CHECKS: '[{"name":"ci"}]', FAKE_WATCH_EXIT: "1", FAKE_BUCKETS_ERROR: "HTTP 401: Bad credentials",
+    });
+    assert.equal(unreadable.exitCode, 1);
+    assert.match(unreadable.output, /HTTP 401[\s\S]*^FAIL: gh pr checks --watch failed and the checks of run\/r1 could not be read/m);
+
+    for (const r of [pending, unreadable]) {
+      assert.doesNotMatch(r.output, /ci_red/);
+      assert.doesNotMatch(r.calls, /gh run list/);
+    }
+  });
+
+  it("GitHub: --watch failed but all checks passed in the end counts as green", async () => {
+    const r = await run("ci-wait.sh", setup("github"), {
+      FAKE_CHECKS: '[{"name":"ci"}]', FAKE_WATCH_EXIT: "1", FAKE_BUCKETS: '[{"name":"ci","bucket":"pass"},{"name":"lint","bucket":"skipping"}]',
+    });
+    assert.equal(r.exitCode, 0, r.output);
+    assert.equal(lastLine(r.output), GREEN);
   });
 
   it("GitHub: without checks there is nothing to wait for", async () => {
