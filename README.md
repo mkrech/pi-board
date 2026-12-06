@@ -15,7 +15,7 @@ A Kanban board in the terminal that runs workflows in the style of [Fabro](https
 
 ## Quick start
 
-You need Node ≥ 22.18, git, and a configured pi (`pi` in PATH).
+You need Node ≥ 22.18, git ≥ 2.38 (for `git merge-tree --write-tree`), and a configured pi (`pi` in PATH).
 
 ```bash
 cd pi-board

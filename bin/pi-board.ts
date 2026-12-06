@@ -8,7 +8,7 @@ import { LockError } from "../src/board/lock.ts";
 import { checkTemplate, detectStack } from "../src/board/check-template.ts";
 import { BUNDLED_WORKFLOWS, RunManager } from "../src/board/manager.ts";
 import { createDemoManager } from "../src/demo.ts";
-import { repoRoot } from "../src/exec/git.ts";
+import { GitError, checkGitVersion, repoRoot } from "../src/exec/git.ts";
 import { BoardApp } from "../src/tui/app.ts";
 import { loadWorkflowFile } from "../src/workflow/load.ts";
 
@@ -118,6 +118,16 @@ async function main(): Promise<number> {
   if (args.includes("--demo")) {
     await runTui(createDemoManager(), true);
     return -1;
+  }
+
+  try {
+    await checkGitVersion();
+  } catch (err) {
+    if (err instanceof GitError) {
+      console.error(err.message);
+      return 1;
+    }
+    throw err;
   }
 
   let repo: string;

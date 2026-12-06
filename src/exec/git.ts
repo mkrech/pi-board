@@ -25,6 +25,36 @@ export async function git(cwd: string, args: string[]): Promise<string> {
   }
 }
 
+/** Oldest git that pi-board supports: mergeConflicts needs `git merge-tree --write-tree` (2.38) */
+export const MIN_GIT_VERSION: readonly [number, number] = [2, 38];
+
+/** Parse `git --version` output ("git version 2.43.0", "git version 2.39.3 (Apple Git-146)") */
+export function parseGitVersion(text: string): [number, number] | undefined {
+  const m = /git version (\d+)\.(\d+)/.exec(text);
+  return m ? [Number(m[1]), Number(m[2])] : undefined;
+}
+
+/** Throws a GitError with a clear message if git is missing or older than MIN_GIT_VERSION */
+export async function checkGitVersion(): Promise<void> {
+  let text: string;
+  try {
+    text = (await execFileAsync("git", ["--version"])).stdout;
+  } catch {
+    throw new GitError("git was not found in PATH");
+  }
+  const version = parseGitVersion(text);
+  if (!version) return; // unknown format: do not block, merge errors still explain themselves
+  if (!isSupportedGitVersion(version)) {
+    const [minMajor, minMinor] = MIN_GIT_VERSION;
+    throw new GitError(`pi-board needs git ≥ ${minMajor}.${minMinor} (for git merge-tree --write-tree), found ${version.join(".")}. Please update git.`);
+  }
+}
+
+export function isSupportedGitVersion([major, minor]: readonly [number, number]): boolean {
+  const [minMajor, minMinor] = MIN_GIT_VERSION;
+  return major > minMajor || (major === minMajor && minor >= minMinor);
+}
+
 export async function repoRoot(cwd: string): Promise<string> {
   return (await git(cwd, ["rev-parse", "--show-toplevel"])).trim();
 }
