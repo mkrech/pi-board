@@ -9,12 +9,21 @@
 
 import type { Attrs } from "../dot/parse.ts";
 import { type ConditionAst, parseCondition } from "./condition.ts";
-import { type Workflow, type WorkflowEdge, type WorkflowNode, int, str } from "./model.ts";
+import { type Workflow, type WorkflowEdge, type WorkflowNode, bool, int, str } from "./model.ts";
 import { parseStylesheet, resolveStyle } from "./stylesheet.ts";
 import type { Diagnostic } from "./validate.ts";
 
 /** Maximum nesting depth of sub-workflows */
 export const MAX_SUBFLOW_DEPTH = 3;
+
+/**
+ * Does this sub-workflow deliver the run as a PR/MR? Marked with graph [delivery=true]; a file
+ * named deliver-pr.fabro counts too (copies made before the marker existed). Inline copies
+ * (stack.child_dot_source) are recognised by the marker only.
+ */
+export function isDeliverySubflow(sub: Subflow): boolean {
+  return sub.delivery === true || /(^|[\\/])deliver-pr\.fabro$/.test(sub.source);
+}
 
 export interface Subflow {
   /** ID of the house node (with the prefixes of enclosing sub-workflows) */
@@ -23,6 +32,8 @@ export interface Subflow {
   entry: string;
   /** Child workflow file (absolute) or "inline" */
   source: string;
+  /** The child is a delivery as PR/MR (graph attribute delivery=true, e.g. lib/deliver-pr.fabro) */
+  delivery?: true;
   /** Name of the child graph */
   name: string;
   /** goal attribute of the child graph (template, rendered with the child's inputs) */
@@ -109,7 +120,10 @@ export function expandSubflows(
       out.push({ level: d.level, message: `${where} › ${src.kind === "file" ? src.ref : "inline child"}${d.line ? ` line ${d.line}` : ""}: ${d.message}`, line: house.line });
     }
     if (!load.workflow || load.diagnostics.some((d) => d.level === "error")) continue;
-    inline(workflow, house, load.workflow, source);
+    if (bool(load.workflow.attrs, "pull_request")) {
+      out.push({ level: "warning", message: `${where}: pull_request=true of the sub-workflow is ignored; it only applies to the workflow a run starts`, line: house.line });
+    }
+    inlineSubflow(workflow, house, load.workflow, source);
   }
   return out;
 }
@@ -118,7 +132,9 @@ function shortName(path: string): string {
   return path.split("/").at(-1) ?? path;
 }
 
-function inline(parent: Workflow, house: WorkflowNode, child: Workflow, source: string): void {
+/** Expand `child` into `parent` at the (already added) house node; also used for the delivery node */
+export function inlineSubflow(parent: Workflow, house: WorkflowNode, child: Workflow, source: string): void {
+  parent.subflows ??= new Map();
   const prefix = `${house.id}/`;
   const id = (childId: string) => `${prefix}${childId}`;
   const childStart = [...child.nodes.values()].find((n) => n.type === "start" && !n.scope);
@@ -211,6 +227,7 @@ function inline(parent: Workflow, house: WorkflowNode, child: Workflow, source: 
     entry: id(childStart.id),
     source,
     name: child.name,
+    ...(bool(child.attrs, "delivery") ? { delivery: true as const } : {}),
     ...(goal !== undefined ? { goal } : {}),
     ...(sheetText?.includes("{{") ? { stylesheet: sheetText } : {}),
     inputs,

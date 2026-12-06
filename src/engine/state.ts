@@ -54,3 +54,43 @@ export function prUrlOf(state: RunState): string | undefined {
   const url = state.context.pr_url;
   return typeof url === "string" && url.trim() !== "" ? url.trim() : undefined;
 }
+
+/** Context key: how the delivery as PR/MR was started ("auto" by pull_request=true, "manual" by p) */
+export const DELIVERY_KEY = "internal.delivery";
+/** Context key: house node of the delivery, so a failed delivery can be told apart from a failed run */
+export const DELIVERY_NODE_KEY = "internal.delivery_node";
+
+/** Is the run's current node the delivery node or inside it? */
+export function inDelivery(state: RunState): boolean {
+  const house = state.context[DELIVERY_NODE_KEY];
+  const node = state.currentNode;
+  return typeof house === "string" && node !== undefined && (node === house || node.startsWith(`${house}/`));
+}
+
+/** Failed stage right before the final exit, if the run got to the exit that way */
+export function failedBeforeExit(state: RunState): string | undefined {
+  const last = state.history.at(-1);
+  if (last?.type !== "exit") return undefined;
+  const before = state.history.at(-2);
+  return before?.status === "failed" ? before.nodeId : undefined;
+}
+
+/**
+ * Why a run cannot be delivered as a pull/merge request (key p), judged from its state alone;
+ * undefined if it can. The board additionally checks that the delivery file can be loaded.
+ */
+export function deliveryStateBlocker(state: RunState): string | undefined {
+  if (state.status === "running" || state.status === "waiting") return "The run is still active";
+  if ((state.versions?.length ?? 0) > 0) {
+    return "Runs with versions are merged with m: a PR/MR would contain the work after the last version, too";
+  }
+  // a failed delivery can be tried again, also when its request is already open
+  if (state.status === "failed" && inDelivery(state)) return undefined;
+  const pr = prUrlOf(state);
+  if (pr) return `The run was already delivered as a pull/merge request (${pr})`;
+  if (state.status === "failed") return "Only successful runs can be delivered (or a failed delivery tried again)";
+  if (state.status !== "succeeded") return "Resume the run with r first; only finished runs can be delivered";
+  const failed = failedBeforeExit(state);
+  if (failed) return `The run reached the exit after the failed stage ${failed}; only runs that succeeded can be delivered`;
+  return undefined;
+}

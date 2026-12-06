@@ -1,6 +1,6 @@
 // git helpers: worktrees per run, checkpoints, diffstat, merge. All calls without a shell (execFile).
 
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
@@ -114,6 +114,33 @@ export async function diffStat(worktree: string, base: string): Promise<DiffStat
   const mergeBase = (await git(worktree, ["merge-base", base, "HEAD"])).trim();
   // Untracked files are not counted: intent-to-add would be invasive, so only known files
   return parseShortstat(await git(worktree, ["diff", "--shortstat", mergeBase]));
+}
+
+/**
+ * Does the run branch have committed changes against the base branch? What a pull/merge request
+ * would contain (pr-create.sh pushes HEAD); uncommitted changes do not count.
+ */
+export async function hasCommittedChanges(worktree: string, base: string): Promise<boolean> {
+  const mergeBase = (await git(worktree, ["merge-base", base, "HEAD"])).trim();
+  try {
+    await execFileAsync("git", ["diff", "--quiet", mergeBase, "HEAD"], { cwd: worktree });
+    return false;
+  } catch (err) {
+    if ((err as { code?: number }).code === 1) return true; // --quiet: 1 = differences
+    throw err;
+  }
+}
+
+/** hasCommittedChanges, synchronously (for checks the TUI makes before asking) */
+export function hasCommittedChangesSync(worktree: string, base: string): boolean {
+  const mergeBase = execFileSync("git", ["merge-base", base, "HEAD"], { cwd: worktree, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  try {
+    execFileSync("git", ["diff", "--quiet", mergeBase, "HEAD"], { cwd: worktree, stdio: "ignore" });
+    return false;
+  } catch (err) {
+    if ((err as { status?: number }).status === 1) return true; // --quiet: 1 = differences
+    throw err;
+  }
 }
 
 export async function diffText(worktree: string, base: string): Promise<string> {

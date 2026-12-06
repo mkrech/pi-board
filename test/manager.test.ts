@@ -8,6 +8,7 @@ import { BUNDLED_WORKFLOWS, RunManager, escapeGitignore } from "../src/board/man
 import type { Executors, RunState } from "../src/engine/types.ts";
 import { commitAll, headCommit, tagHead } from "../src/exec/git.ts";
 import { runShell } from "../src/exec/local.ts";
+import { deliveryUnavailableReason, loadRunWorkflow } from "../src/workflow/load.ts";
 
 /** Real shell and git executors without pi */
 function createLocalExecutorsForTest(): Omit<Executors, "openSession"> {
@@ -359,6 +360,249 @@ describe("RunManager with git", () => {
     assert.match(manager.mergeBlocker(state.id) ?? "", /delivered as a pull\/merge request \(https:\/\/github\.com\/o\/r\/pull\/7\)/);
     await assert.rejects(manager.merge(state.id), /pull\/merge request/);
     assert.ok(!existsSync(join(repo, "feature.txt")), "nothing merged");
+  });
+
+  it("delivers a finished run as PR/MR with p, using the repo's own lib/deliver-pr.fabro", async () => {
+    const repo = makeRepo();
+    // the repo's delivery wins over the bundled one; pr.sh fails once, then reports a PR
+    const lib = join(repo, ".board", "workflows", "lib");
+    mkdirSync(lib);
+    const mark = join(dirname(repo), "pushed-once");
+    writeFileSync(
+      join(lib, "pr.sh"),
+      `if [ ! -f '${mark}' ]; then touch '${mark}'; echo "FAIL: push rejected"; exit 1; fi\n` +
+        `echo '{"outcome":"succeeded","context_updates":{"pr_url":"https://github.com/o/r/pull/9"}}'\n`,
+    );
+    writeFileSync(
+      join(lib, "deliver-pr.fabro"),
+      `digraph D { start [shape=Mdiamond] exit [shape=Msquare]
+        pr [script="@pr.sh", output_schema="routing"]
+        start -> pr
+        pr -> exit [condition="outcome=succeeded"] }`,
+    );
+    const manager = new RunManager({ repo, executors: fakeExecutors });
+    assert.equal(manager.deliveryPath(), join(lib, "deliver-pr.fabro"));
+    assert.ok(!manager.listWorkflows().some((w) => w.name === "D"), "lib/ is not listed in the dialog");
+    const mini = manager.listWorkflows().find((w) => w.name === "Mini")!;
+    const state = await manager.createRun(mini.path, "PR", { task: "PR" });
+    assert.equal(manager.deliverBlocker(state.id), "The run is still active");
+    await waitFor(() => state.status === "succeeded" || state.status === "failed");
+    assert.equal(state.status, "succeeded", state.error);
+    assert.equal(manager.deliverBlocker(state.id), undefined);
+
+    // first attempt fails: the run fails, but the delivery can be tried again
+    manager.deliver(state.id);
+    await waitFor(() => state.status === "failed" || (state.status === "succeeded" && state.context.pr_url !== undefined));
+    assert.equal(state.status, "failed");
+    assert.match(state.error ?? "", /Delivery as PR\/MR failed: .*push rejected/);
+    assert.equal(manager.deliverBlocker(state.id), undefined, "a failed delivery can be tried again");
+
+    manager.deliver(state.id);
+    await waitFor(() => state.status === "succeeded" && state.context.pr_url !== undefined);
+    assert.equal(state.context.pr_url, "https://github.com/o/r/pull/9");
+    assert.match(manager.deliverBlocker(state.id) ?? "", /already delivered/);
+    assert.match(manager.mergeBlocker(state.id) ?? "", /merge it there/);
+  });
+
+  it("checks that the delivery file is usable before asking, before starting and before resuming", async () => {
+    const repo = makeRepo();
+    const lib = join(repo, ".board", "workflows", "lib");
+    mkdirSync(lib);
+    writeFileSync(join(lib, "deliver-pr.fabro"), "digraph Broken { start [shape=Mdiamond] }");
+    writeFileSync(
+      join(repo, ".board", "workflows", "auto.fabro"),
+      readFileSync(join(repo, ".board", "workflows", "mini.fabro"), "utf8").replace("digraph Mini {", "digraph Auto {\n      graph [pull_request=true]"),
+    );
+    const manager = new RunManager({ repo, executors: fakeExecutors });
+    const reason = deliveryUnavailableReason(loadRunWorkflow(join(repo, ".board", "workflows", "mini.fabro"), manager.deliveryPath()));
+    assert.match(reason ?? "", /^\/.*deliver-pr\.fabro: .*exit node/, "the path and the error, without a doubled prefix");
+
+    // the dialog refuses pull_request=true, createRun too
+    const auto = manager.listWorkflows().find((w) => w.name === "Auto")!;
+    assert.match(auto.load.diagnostics.map((d) => `${d.level}: ${d.message}`).join("\n"), /error: pull_request=true, but the delivery as PR\/MR is unavailable: \/.*deliver-pr\.fabro: .*exit node/);
+    await assert.rejects(manager.createRun(auto.path, "A", { task: "A" }), /pull_request=true, but the delivery as PR\/MR is unavailable: \/.*exit node/);
+
+    // p is refused before the confirmation
+    const mini = manager.listWorkflows().find((w) => w.name === "Mini")!;
+    const state = await manager.createRun(mini.path, "M", { task: "M" });
+    await waitFor(() => state.status === "succeeded" || state.status === "failed");
+    assert.equal(state.status, "succeeded", state.error);
+    assert.match(manager.deliverBlocker(state.id) ?? "", /Delivery as PR\/MR unavailable/);
+
+    // a run interrupted in its delivery cannot be resumed without the file
+    state.status = "interrupted";
+    state.currentNode = "deliver/pr";
+    state.context["internal.delivery_node"] = "deliver";
+    assert.match(manager.resumeBlocker(state.id) ?? "", /stopped in its delivery as PR\/MR, which cannot continue: \/.*deliver-pr\.fabro: .*exit node/);
+  });
+
+  it("names the reason when the delivery cannot be attached for other reasons than the file (cycle)", async () => {
+    const repo = makeRepo();
+    const lib = join(repo, ".board", "workflows", "lib");
+    mkdirSync(lib);
+    // the delivery file loads on its own, but runs auto.fabro as a sub-workflow: attached to auto, a cycle
+    writeFileSync(
+      join(lib, "deliver-pr.fabro"),
+      `digraph D { start [shape=Mdiamond] exit [shape=Msquare]
+        back [shape=house, stack.child_workflow="../auto.fabro"]
+        start -> back
+        back -> exit [condition="outcome=succeeded"] }`,
+    );
+    writeFileSync(
+      join(repo, ".board", "workflows", "auto.fabro"),
+      readFileSync(join(repo, ".board", "workflows", "mini.fabro"), "utf8").replace("digraph Mini {", "digraph Auto {\n      graph [pull_request=true]"),
+    );
+    const manager = new RunManager({ repo, executors: fakeExecutors });
+    const auto = manager.listWorkflows().find((w) => w.name === "Auto")!;
+    const errors = auto.load.diagnostics.filter((d) => d.level === "error").map((d) => d.message).join("\n");
+    assert.match(errors, /pull_request=true, but the delivery as PR\/MR is unavailable: .*deliver-pr\.fabro: .*sub-workflow cycle/);
+    await assert.rejects(manager.createRun(auto.path, "A", { task: "A" }), /delivery as PR\/MR is unavailable: .*sub-workflow cycle \(auto\.fabro → deliver-pr\.fabro → auto\.fabro\)/);
+  });
+
+  it("p: a failed delivery is retried even if its node got another ID; a run without changes is refused", async () => {
+    const repo = makeRepo();
+    const manager = new RunManager({ repo, executors: fakeExecutors });
+    const mini = manager.listWorkflows().find((w) => w.name === "Mini")!;
+    const state = await manager.createRun(mini.path, "M", { task: "M" });
+    await waitFor(() => state.status === "succeeded" || state.status === "failed");
+    // a delivery that failed back when the node was called deliver_pr
+    state.status = "failed";
+    state.currentNode = "deliver_pr/pr";
+    state.context["internal.delivery"] = "manual";
+    state.context["internal.delivery_node"] = "deliver_pr";
+    assert.equal(manager.deliverBlocker(state.id), undefined);
+    // a stale cached diff of 0 does not hide real changes: p asks git
+    state.status = "succeeded";
+    state.currentNode = "exit";
+    state.diff = { files: 0, added: 0, removed: 0 };
+    assert.equal(manager.deliverBlocker(state.id), undefined);
+    // a deleted worktree is named as such, not as "no changes"
+    const worktree = state.worktree;
+    state.worktree = `${worktree}-gone`;
+    assert.match(manager.deliverBlocker(state.id) ?? "", /The worktree .* no longer exists/);
+    state.worktree = worktree;
+  });
+
+  it("p refuses a run without committed changes (asked from git)", async () => {
+    const repo = makeRepo();
+    writeFileSync(
+      join(repo, ".board", "workflows", "noop.fabro"),
+      `digraph Noop { graph [goal="{{ inputs.task }}"]
+        start [shape=Mdiamond] exit [shape=Msquare]
+        look [script="ls > /dev/null"]
+        start -> look -> exit }`,
+    );
+    const manager = new RunManager({ repo, executors: fakeExecutors });
+    const noop = manager.listWorkflows().find((w) => w.name === "Noop")!;
+    const state = await manager.createRun(noop.path, "N", { task: "N" });
+    await waitFor(() => state.status === "succeeded" || state.status === "failed");
+    assert.equal(state.status, "succeeded", state.error);
+    state.diff = { files: 3, added: 9, removed: 0 }; // stale in the other direction
+    assert.match(manager.deliverBlocker(state.id) ?? "", /no changes against main: nothing to create a pull\/merge request for/);
+  });
+
+  it("pull_request=true delivers a run with changes (asked from git)", async () => {
+    const repo = makeRepo();
+    const lib = join(repo, ".board", "workflows", "lib");
+    mkdirSync(lib);
+    writeFileSync(
+      join(lib, "deliver-pr.fabro"),
+      `digraph D { start [shape=Mdiamond] exit [shape=Msquare]
+        pr [script="echo '{\\"outcome\\":\\"succeeded\\",\\"context_updates\\":{\\"pr_url\\":\\"https://github.com/o/r/pull/5\\"}}'", output_schema="routing"]
+        start -> pr
+        pr -> exit [condition="outcome=succeeded"] }`,
+    );
+    writeFileSync(
+      join(repo, ".board", "workflows", "auto.fabro"),
+      readFileSync(join(repo, ".board", "workflows", "mini.fabro"), "utf8").replace("digraph Mini {", "digraph Auto {\n      graph [pull_request=true]"),
+    );
+    const manager = new RunManager({ repo, executors: fakeExecutors });
+    const auto = manager.listWorkflows().find((w) => w.name === "Auto")!;
+    assert.deepEqual(auto.load.diagnostics.filter((d) => d.level === "error"), []);
+    const state = await manager.createRun(auto.path, "A", { task: "A" });
+    await waitFor(() => state.status === "failed" || (state.status === "succeeded" && state.context.pr_url !== undefined));
+    assert.equal(state.status, "succeeded", state.error);
+    assert.equal(state.context.pr_url, "https://github.com/o/r/pull/5");
+    assert.ok(state.history.some((h) => h.nodeId === "deliver/pr"));
+  });
+
+  it("pull_request=true skips a run without changes (checked with git, not the cached diff)", async () => {
+    const repo = makeRepo();
+    const lib = join(repo, ".board", "workflows", "lib");
+    mkdirSync(lib);
+    // a delivery that would fail if it ran
+    writeFileSync(
+      join(lib, "deliver-pr.fabro"),
+      `digraph D { start [shape=Mdiamond] exit [shape=Msquare]
+        pr [script="echo 'FAIL: must not run'; exit 1"]
+        start -> pr
+        pr -> exit [condition="outcome=succeeded"] }`,
+    );
+    writeFileSync(
+      join(repo, ".board", "workflows", "noop.fabro"),
+      `digraph Noop { graph [goal="{{ inputs.task }}", pull_request=true]
+        start [shape=Mdiamond] exit [shape=Msquare]
+        look [script="ls > /dev/null"]
+        start -> look -> exit }`,
+    );
+    const manager = new RunManager({ repo, executors: fakeExecutors });
+    const noop = manager.listWorkflows().find((w) => w.name === "Noop")!;
+    const state = await manager.createRun(noop.path, "N", { task: "N" });
+    await waitFor(() => state.status === "succeeded" || state.status === "failed");
+    assert.equal(state.status, "succeeded", state.error);
+    assert.ok(!state.history.some((h) => h.nodeId.startsWith("deliver")), "the delivery did not run");
+    const log = manager.get(state.id)!.log.map((e) => e.text).join("\n");
+    assert.match(log, /pull_request=true: not delivered, the run has no changes against main/);
+  });
+
+  it("resume in a delivery: a broken workflow is named as such", async () => {
+    const repo = makeRepo();
+    const manager = new RunManager({ repo, executors: fakeExecutors });
+    const mini = manager.listWorkflows().find((w) => w.name === "Mini")!;
+    const state = await manager.createRun(mini.path, "M", { task: "M" });
+    await waitFor(() => state.status === "succeeded" || state.status === "failed");
+    state.status = "interrupted";
+    state.currentNode = "deliver/pr";
+    state.context["internal.delivery_node"] = "deliver";
+    writeFileSync(mini.path, "digraph Mini { start [shape=Mdiamond] }");
+    assert.match(manager.resumeBlocker(state.id) ?? "", /which cannot continue: the workflow has errors: .*exit node/);
+  });
+
+  it("after a failed delivery without a request, the run can still be merged locally", async () => {
+    const repo = makeRepo();
+    const lib = join(repo, ".board", "workflows", "lib");
+    mkdirSync(lib);
+    writeFileSync(
+      join(lib, "deliver-pr.fabro"),
+      `digraph D { start [shape=Mdiamond] exit [shape=Msquare]
+        pr [script="echo 'FAIL: push rejected'; exit 1"]
+        start -> pr
+        pr -> exit [condition="outcome=succeeded"] }`,
+    );
+    const manager = new RunManager({ repo, executors: fakeExecutors });
+    const mini = manager.listWorkflows().find((w) => w.name === "Mini")!;
+    const state = await manager.createRun(mini.path, "M", { task: "M" });
+    await waitFor(() => state.status === "succeeded" || state.status === "failed");
+    manager.deliver(state.id);
+    await waitFor(() => state.status === "failed");
+    assert.equal(manager.mergeBlocker(state.id), undefined);
+    await manager.merge(state.id);
+    assert.equal(readFileSync(join(repo, "feature.txt"), "utf8"), "new\n");
+  });
+
+  it("refuses p for failed, stopped and versioned runs", async () => {
+    const repo = makeRepo();
+    const manager = new RunManager({ repo, executors: fakeExecutors });
+    const mini = manager.listWorkflows().find((w) => w.name === "Mini")!;
+    const state = await manager.createRun(mini.path, "X", { task: "X" });
+    await waitFor(() => state.status === "succeeded" || state.status === "failed");
+    state.status = "failed";
+    assert.match(manager.deliverBlocker(state.id) ?? "", /Only successful runs/);
+    state.status = "cancelled";
+    assert.match(manager.deliverBlocker(state.id) ?? "", /Resume the run with r first/);
+    state.status = "succeeded";
+    state.versions = [{ n: 1, tag: "run/x/v1", commit: "abc", at: 0 } as never];
+    assert.match(manager.deliverBlocker(state.id) ?? "", /Runs with versions are merged with m/);
   });
 
   it("asks only for inputs that sub-workflows do not get mapped, including the child's goal", () => {

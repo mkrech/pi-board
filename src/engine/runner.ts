@@ -8,7 +8,7 @@ import { type Workflow, type WorkflowEdge, type WorkflowNode, bool, graphAttrs, 
 import { type Outcome, type RoutingDirective, extractDirective } from "../workflow/routing.ts";
 import { type StageOutcome, retryTarget, selectNext } from "../workflow/select.ts";
 import { evaluateCondition } from "../workflow/condition.ts";
-import { innermostHouse } from "../workflow/subflow.ts";
+import { innermostHouse, isDeliverySubflow } from "../workflow/subflow.ts";
 import { parseStylesheet, resolveStyle } from "../workflow/stylesheet.ts";
 import { type TemplateScope, pythonQuote, render, shellQuote } from "../workflow/template.ts";
 import { describePiResources, piResourceArgs, resolvePiResources } from "../workflow/pi-resources.ts";
@@ -26,6 +26,7 @@ import type {
   UiResponse,
 } from "./types.ts";
 import { PHASES, type Phase } from "./types.ts";
+import { DELIVERY_KEY, DELIVERY_NODE_KEY, inDelivery, prUrlOf } from "./state.ts";
 
 export interface RunnerOptions {
   onChange?: (state: RunState) => void;
@@ -35,6 +36,16 @@ export interface RunnerOptions {
   now?: () => number;
   /** Check interval for budget_steer in ms (for tests); default 5000 */
   budgetTickMs?: number;
+  /**
+   * Deliver a finished run as a PR/MR (key p): start at the delivery node of the workflow
+   * (Workflow.delivery, see loadRunWorkflow) instead of resuming or starting.
+   */
+  deliver?: boolean;
+  /**
+   * Does the run have changes a pull/merge request would contain? pull_request=true skips runs
+   * without, as Fabro does (pr-create.sh refuses them too). Without this option: assumed yes.
+   */
+  hasChanges?: () => Promise<boolean>;
 }
 
 /** Default for manager.max_cycles: stages a sub-workflow may run per visit (as in Fabro) */
@@ -131,7 +142,7 @@ export class WorkflowRunner {
     this.executors = executors;
     this.options = options;
     // An interrupted or cancelled run with a current node is resumed
-    this.resuming = (state.status === "interrupted" || state.status === "cancelled") && state.currentNode !== undefined;
+    this.resuming = !options.deliver && (state.status === "interrupted" || state.status === "cancelled") && state.currentNode !== undefined;
   }
 
   /** Is this runner resuming an interrupted run? */
@@ -212,7 +223,9 @@ export class WorkflowRunner {
       this.prepare();
       let currentId = this.state.currentNode ?? startNode(this.workflow)?.id;
       if (!currentId) throw new Error("Workflow has no start node");
-      if (this.resuming) {
+      if (this.options.deliver) {
+        currentId = this.prepareDelivery("manual");
+      } else if (this.resuming) {
         if (!this.workflow.nodes.has(currentId)) throw new Error(`Cannot resume: node "${currentId}" no longer exists in the workflow`);
         this.prepareResume(currentId);
       }
@@ -270,6 +283,10 @@ export class WorkflowRunner {
             this.incoming = undefined;
             continue;
           }
+          if (await this.autoDelivery()) {
+            currentId = this.prepareDelivery("auto");
+            continue;
+          }
           this.enterNode(node);
           const stage = this.beginStage(node);
           this.finishStage(stage, "succeeded");
@@ -307,6 +324,11 @@ export class WorkflowRunner {
           result.summary = stage.summary;
         }
         this.updateBudgetContext();
+        // A failed delivery ends the run; it never falls back to the workflow's retry targets
+        if (node.id === this.workflow.delivery && result.outcome.status === "failed") {
+          if (result.summary !== undefined) stage.summary = result.summary;
+          throw new Error(`Delivery as PR/MR failed${result.outcome.failureReason ? `: ${result.outcome.failureReason}` : ""}`);
+        }
         const selection = selectNext(this.workflow, node.id, result.outcome, this.state.context);
         if (node.type !== "conditional") {
           this.state.context.outcome = selection.status;
@@ -368,7 +390,8 @@ export class WorkflowRunner {
     this.state.versions ??= [];
     this.state.activeMs ??= 0;
     this.state.activeSince = this.now();
-    if (this.state.budgetMs === undefined) {
+    // not when resuming in the delivery, which runs without the budget (see prepareDelivery)
+    if (this.state.budgetMs === undefined && !inDelivery(this.state)) {
       const budget = parseDuration(str(this.workflow.attrs, "budget"));
       if (budget !== undefined) this.state.budgetMs = budget;
     }
@@ -385,6 +408,65 @@ export class WorkflowRunner {
     }
     this.state.status = "running";
     this.changed();
+  }
+
+  /**
+   * pull_request=true: at the exit, continue with the delivery once, unless the run got there
+   * over a failed stage or already has a PR/MR.
+   */
+  private async autoDelivery(): Promise<boolean> {
+    if (!bool(this.workflow.attrs, "pull_request") || !this.workflow.delivery) return false;
+    if (this.state.context[DELIVERY_KEY] !== undefined || prUrlOf(this.state)) return false;
+    const skip = (why: string) => {
+      this.log({ kind: "info", text: `pull_request=true: not delivered, ${why}` });
+      return false;
+    };
+    // the workflow delivers itself (e.g. forge-pr after its push gate): "Keep local" there must stay local
+    const own = [...(this.workflow.subflows?.values() ?? [])].find(
+      (s) => s.houseId !== this.workflow.delivery && !s.houseId.startsWith(`${this.workflow.delivery}/`) && isDeliverySubflow(s),
+    );
+    if (own) return skip(`the workflow has its own delivery (${own.houseId})`);
+    if ((this.state.versions?.length ?? 0) > 0) return skip("runs with versions are merged with m");
+    const last = this.state.history.at(-1);
+    if (last?.status === "failed") return skip(`the run reached the exit after the failed stage ${last.nodeId}`);
+    if (this.options.hasChanges) {
+      try {
+        if (!(await this.options.hasChanges())) return skip(`the run has no changes against ${this.state.baseBranch}`);
+      } catch (err) {
+        // undecided: deliver; pr-create.sh refuses an empty branch anyway
+        this.log({ kind: "info", text: `pull_request=true: could not check for changes (${(err as Error).message}), delivering` });
+      }
+    }
+    return true;
+  }
+
+  /** Start the delivery sub-workflow afresh (also after a failed delivery); returns the node to go to */
+  private prepareDelivery(how: "auto" | "manual"): string {
+    const house = this.workflow.delivery;
+    if (!house) throw new Error("This run cannot be delivered as a PR/MR: lib/deliver-pr.fabro is missing or invalid");
+    for (const key of Object.keys(this.state.context)) {
+      if (key.startsWith(`internal.subflow.${house}.`)) delete this.state.context[key];
+    }
+    this.state.context[DELIVERY_KEY] = how;
+    this.state.context[DELIVERY_NODE_KEY] = house;
+    // each delivery counts on its own: neither the delivery node nor the exit, which a finished
+    // run has visited already, may run into max_node_visits of the graph
+    delete this.state.visits[house];
+    const exit = [...this.workflow.nodes.values()].find((n) => n.type === "exit" && !n.scope);
+    if (exit) delete this.state.visits[exit.id];
+    // the run's time budget and soft stop belong to its work, not to the delivery
+    delete this.state.stopRequested;
+    delete this.state.budgetMs;
+    if (this.budgetTimer) clearInterval(this.budgetTimer);
+    this.budgetTimer = undefined;
+    this.updateBudgetContext();
+    delete this.state.error;
+    delete this.state.finishedAt;
+    delete this.state.pending;
+    this.incoming = undefined;
+    this.log({ kind: "info", text: how === "auto" ? "pull_request=true: delivering as PR/MR" : "Delivering as PR/MR" });
+    this.changed();
+    return house;
   }
 
   /**

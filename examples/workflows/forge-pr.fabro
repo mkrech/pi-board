@@ -1,15 +1,17 @@
-// Forge PR: wraps create-plan-from-task and implement-plan as sub-workflows (shape=house) and
-// delivers the result as a pull request (GitHub) or merge request (GitLab) instead of a local merge.
+// Forge PR: plans with create-plan-from-task, implements the plan with implement-plan and, after
+// the push gate, delivers the result with lib/deliver-pr.fabro as a pull request (GitHub) or
+// merge request (GitLab) instead of a local merge. All three are sub-workflows (shape=house).
 //
-//   plan (create-plan-from-task) → accept plan → implement (implement-plan)
-//   → push and open PR/MR → wait for CI ⇄ fix CI (only when the CI is red) → done
+//   plan (create-plan-from-task) → accept plan → implement (implement-plan) → push gate
+//   → deliver (deliver-pr: PR/MR → wait for CI ⇄ fix CI)
 //
-// The child workflows are the bundled files next to this one; they run in the same worktree and
-// branch, their stages appear as plan/… and implement/… on the card. implement gets the plan path
-// via inputs.plan from the context (plan_path, set by find_plan).
+// The children run in the same worktree and branch; their stages appear as plan/…, implement/…
+// and deliver/… on the card. implement gets the plan path via inputs.plan from the context
+// (plan_path, set by find_plan). "Keep local" ends without pushing: merge with m, or deliver
+// later with p. Any other workflow can be delivered as a PR with p, or automatically with
+// graph [pull_request=true].
 // Needs: origin on GitHub or GitLab (or PI_BOARD_FORGE=github|gitlab), gh or glab logged in
 // (gh auth login / glab auth login). pi-board pushes only after the "Push" gate.
-// After the run the card shows the PR link; merge it there and remove the run with d.
 
 digraph ForgePR {
     graph [goal="{{ inputs.task }}", max_node_visits=4]
@@ -22,9 +24,7 @@ digraph ForgePR {
     approve   [label="Accept plan?", shape=hexagon]
     implement [label="Implement", shape=house, stack.child_workflow="implement-plan.fabro", inputs.plan="{{ context.plan_path }}"]
     publish   [label="Push and open PR/MR?", shape=hexagon]
-    pr        [label="Open PR/MR", shape=parallelogram, phase="verify", output_schema="routing", script="@scripts/forge/pr-create.sh"]
-    ci        [label="Wait for CI", shape=parallelogram, phase="verify", timeout="60m", output_schema="routing", script="@scripts/forge/ci-wait.sh"]
-    fix_ci    [label="Fix CI", phase="verify", max_visits=3, prompt="@prompts/forge/ci-fix.md"]
+    deliver   [label="Deliver as PR/MR", shape=house, stack.child_workflow="lib/deliver-pr.fabro"]
 
     start -> plan
     plan -> find_plan [condition="outcome=succeeded"]
@@ -32,12 +32,7 @@ digraph ForgePR {
     approve -> implement [label="[A] Accept"]
     approve -> plan      [label="[R] Revise", freeform=true]
     implement -> publish [condition="outcome=succeeded"]
-    publish -> pr   [label="[P] Push"]
-    publish -> exit [label="[K] Keep local"]
-    pr -> ci [condition="outcome=succeeded"]
-    ci -> exit   [condition="outcome=succeeded"]
-    // only a red CI goes to fix_ci (ci-wait.sh sets the label); a logged-out gh/glab, an API
-    // error or the timeout end the run with their FAIL line instead of a pointless fix round
-    ci -> fix_ci [condition="preferred_label=ci_red"]
-    fix_ci -> pr
+    publish -> deliver [label="[P] Push"]
+    publish -> exit    [label="[K] Keep local"]
+    deliver -> exit [condition="outcome=succeeded"]
 }

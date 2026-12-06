@@ -80,7 +80,8 @@ describe("pi-board check warns about quoted placeholders", () => {
   });
 
   it("not for the bundled examples", () => {
-    for (const file of readdirSync(BUNDLED_WORKFLOWS).filter((f) => f.endsWith(".fabro"))) {
+    const lib = readdirSync(join(BUNDLED_WORKFLOWS, "lib")).filter((f) => f.endsWith(".fabro")).map((f) => join("lib", f));
+    for (const file of [...readdirSync(BUNDLED_WORKFLOWS).filter((f) => f.endsWith(".fabro")), ...lib]) {
       const { diagnostics } = loadWorkflowFile(join(BUNDLED_WORKFLOWS, file));
       assert.deepEqual(diagnostics.filter((d) => QUOTE_WARNING.test(d.message)), [], file);
     }

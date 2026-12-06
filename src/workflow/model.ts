@@ -104,6 +104,12 @@ export interface Workflow {
   sourcePath?: string;
   /** Expanded sub-workflows by house node ID */
   subflows?: Map<string, Subflow>;
+  /**
+   * House node of the attached delivery (lib/deliver-pr.fabro), only in workflows loaded for a
+   * run (loadRunWorkflow). Not reachable from the start: the runner enters it after the exit
+   * (pull_request=true) or when a finished run is delivered with p.
+   */
+  delivery?: string;
 }
 
 export function str(attrs: Attrs, key: string): string | undefined {

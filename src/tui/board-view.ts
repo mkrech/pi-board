@@ -111,7 +111,7 @@ export function renderBoard(model: BoardModel, width: number, height: number): s
   out.push(fit("", width));
   out.push(
     fit(
-      c.gray(" ←→ column  ↑↓ card  ⏎ details  n new run  w watch  s steer  a answer  m merge  r resume  f finish  b budget  d discard  x abort  / search  q quit") + scrollHint,
+      c.gray(" ←→ column  ↑↓ card  ⏎ details  n new run  w watch  s steer  a answer  m merge  p PR  r resume  f finish  b budget  d discard  x abort  / search  q quit") + scrollHint,
       width,
     ),
   );

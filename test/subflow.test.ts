@@ -162,12 +162,16 @@ describe("sub-workflows: loading", () => {
     assert.equal(workflow.subflows!.get("sub/deep")?.entry, "sub/deep/start");
   });
 
-  it("the bundled forge-pr workflow wraps create-plan-from-task and implement-plan", () => {
+  it("the bundled forge-pr workflow wraps create-plan-from-task, implement-plan and deliver-pr", () => {
     const result = loadWorkflowFile(join(BUNDLED_WORKFLOWS, "forge-pr.fabro"));
     assert.deepEqual(result.diagnostics, []);
     const nodes = result.workflow!.nodes;
-    for (const id of ["plan/write_plan", "plan/check_plan", "implement/implement", "implement/verify", "pr", "ci", "fix_ci"]) assert.ok(nodes.has(id), id);
+    for (const id of ["plan/write_plan", "plan/check_plan", "implement/implement", "implement/verify", "publish", "deliver/pr", "deliver/ci", "deliver/fix_ci"]) assert.ok(nodes.has(id), id);
     assert.equal(str(nodes.get("implement/verify")!.attrs, "retry_target"), "implement/fixup");
+    // push gate: [P] continues with the delivery, [K] ends the run without pushing
+    const edges = result.workflow!.edges.filter((e) => e.from === "publish").map((e) => `${e.label} -> ${e.to}`);
+    assert.deepEqual(edges.sort(), ["[K] Keep local -> exit", "[P] Push -> deliver/start"]);
+    assert.ok(result.workflow!.subflows!.get("deliver")!.delivery, "deliver-pr is marked delivery=true");
   });
 });
 

@@ -96,7 +96,8 @@ class DemoSession implements LlmSession {
   async close() {}
 }
 
-function demoExecutors(run: RunState): Executors {
+/** Simulated executors of the demo (exported for tests) */
+export function demoExecutors(run: RunState): Executors {
   let commandRuns = 0;
   return {
     async openSession(options) {
@@ -104,6 +105,30 @@ function demoExecutors(run: RunState): Executors {
       return new DemoSession({ ...options, model: options.model ?? "claude-sonnet-4-5" });
     },
     async runCommand(options) {
+      // the delivery as PR/MR (p): pretend to push, open a request and see a green CI
+      // recognised by the forge commands in the script (GitHub or GitLab)
+      const delivery = /gh pr create|glab mr create/.test(options.script)
+        ? "pr"
+        : /gh pr checks|glab api "projects\/:id\/pipelines/.test(options.script)
+          ? "ci"
+          : undefined;
+      if (delivery) {
+        const url = `https://github.com/example/${run.repoName}/pull/${rand(10, 99)}`;
+        const lines =
+          delivery === "pr"
+            ? [`> git push -u origin ${run.branch}`, `> gh pr create --base ${run.baseBranch}`, `Request: ${url} (demo, nothing pushed)`]
+            : ["> gh pr checks --watch", "✓ test", "✓ lint", "CI green"];
+        let output = "";
+        for (const line of lines) {
+          if (options.signal.aborted) break;
+          output += `${line}\n`;
+          options.onOutput(`${line}\n`);
+          await sleep(rand(300, 700), options.signal);
+        }
+        const routing = delivery === "pr" ? { outcome: "succeeded", context_updates: { pr_url: url } } : { outcome: "succeeded" };
+        output += `${JSON.stringify(routing)}\n`;
+        return { exitCode: 0, output, timedOut: false };
+      }
       commandRuns++;
       const fail = commandRuns === 1 && Math.random() < 0.6;
       const lines = [

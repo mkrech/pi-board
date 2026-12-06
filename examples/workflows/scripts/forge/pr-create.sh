@@ -11,6 +11,12 @@ branch=$PI_BOARD_BRANCH
 base=$PI_BOARD_BASE_BRANCH
 title=${PR_TITLE:-${PI_BOARD_TITLE:-"pi-board: $branch"}}
 
+# nothing to push: say so before gh/glab fail with "No commits between …"
+if git rev-parse --verify --quiet "$base" >/dev/null && git diff --quiet "$base"...HEAD 2>/dev/null; then
+  echo "FAIL: $branch has no changes against $base: nothing to create a pull/merge request for"
+  exit 1
+fi
+
 url=$(git remote get-url origin 2>/dev/null)
 forge=${PI_BOARD_FORGE:-}
 if [ -z "$forge" ]; then

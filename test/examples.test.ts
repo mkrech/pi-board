@@ -6,7 +6,12 @@ import { BUNDLED_WORKFLOWS } from "../src/board/manager.ts";
 import { loadWorkflowFile } from "../src/workflow/load.ts";
 
 describe("bundled workflows", () => {
-  const files = readdirSync(BUNDLED_WORKFLOWS).filter((f) => f.endsWith(".fabro"));
+  // building blocks in lib/ are held to the same standard
+  const files = [
+    ...readdirSync(BUNDLED_WORKFLOWS).filter((f) => f.endsWith(".fabro")),
+    ...readdirSync(join(BUNDLED_WORKFLOWS, "lib")).filter((f) => f.endsWith(".fabro")).map((f) => join("lib", f)),
+  ];
+  it("include lib/deliver-pr.fabro", () => assert.ok(files.includes(join("lib", "deliver-pr.fabro"))));
   it("exist", () => assert.ok(files.length >= 3));
   for (const file of files) {
     it(`${file} is valid without errors or warnings`, () => {

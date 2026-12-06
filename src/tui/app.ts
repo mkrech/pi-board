@@ -213,6 +213,29 @@ export class BoardApp implements Component, Focusable {
     );
   }
 
+  private confirmDeliver(runId: string | undefined): void {
+    const run = runId ? this.manager.get(runId)?.state : undefined;
+    if (!run) return;
+    const blocker = this.manager.deliverBlocker(run.id);
+    if (blocker) {
+      this.notify(blocker, "error");
+      return;
+    }
+    this.dialog = new ConfirmDialog(
+      "Pull request",
+      `Push ${run.branch} to origin and open a pull/merge request against ${run.baseBranch}? ` +
+        "pi-board then waits for CI; if it is red, an agent fixes it and pushes again. Needs gh or glab, logged in.",
+      () => {
+        this.dialog = undefined;
+        if (this.view.kind !== "board") this.view = { kind: "board" };
+        void this.attempt(async () => this.manager.deliver(run.id), `Run ${run.id}: delivering as PR/MR`);
+      },
+      () => {
+        this.dialog = undefined;
+      },
+    );
+  }
+
   private confirmDiscard(runId: string | undefined): void {
     const run = runId ? this.manager.get(runId)?.state : undefined;
     if (!run) return;
@@ -390,6 +413,9 @@ export class BoardApp implements Component, Focusable {
         return true;
       case "m":
         this.confirmMerge(runId);
+        return true;
+      case "p":
+        this.confirmDeliver(runId);
         return true;
       case "d":
         this.confirmDiscard(runId);

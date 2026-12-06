@@ -139,6 +139,16 @@ describe("forge: plan-path.sh", () => {
 });
 
 describe("forge: pr-create.sh", () => {
+  it("refuses a branch without changes before pushing", async () => {
+    const ctx = setup("github");
+    git(ctx.repo, "reset", "-q", "--hard", "main");
+    const r = await run("pr-create.sh", ctx);
+    assert.equal(r.exitCode, 1);
+    assert.match(r.output, /^FAIL: run\/r1 has no changes against main: nothing to create a pull\/merge request for/m);
+    assert.equal(r.calls, "", "gh did not run");
+    assert.equal(git(ctx.origin, "branch", "--list", "run/r1").trim(), "", "nothing was pushed");
+  });
+
   it("GitHub: pushes the run branch, opens the PR with the run title and returns pr_url", async () => {
     const ctx = setup("github");
     const r = await run("pr-create.sh", ctx);
@@ -292,8 +302,8 @@ describe("forge: ci-wait.sh", () => {
   });
 });
 
-describe("forge-pr: which CI failures reach fix_ci", () => {
-  const { workflow } = loadWorkflowFile(join(BUNDLED_WORKFLOWS, "forge-pr.fabro"));
+describe("deliver-pr: which CI failures reach fix_ci", () => {
+  const { workflow } = loadWorkflowFile(join(BUNDLED_WORKFLOWS, "lib", "deliver-pr.fabro"));
   assert.ok(workflow);
 
   it("green CI ends the run", () => {

@@ -7,14 +7,15 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSy
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WorkflowRunner } from "../engine/runner.ts";
-import { createRunState, prUrlOf } from "../engine/state.ts";
+import { DELIVERY_NODE_KEY, createRunState, deliveryStateBlocker, inDelivery, prUrlOf } from "../engine/state.ts";
 import type { Executors, LogEntry, QuestionAnswer, RunState } from "../engine/types.ts";
 import * as gitOps from "../exec/git.ts";
 import { type LockInfo, acquireLock } from "./lock.ts";
 import { createLocalExecutors } from "../exec/local.ts";
-import { type LoadResult, loadWorkflowFile } from "../workflow/load.ts";
+import { DELIVERY_UNAVAILABLE, type LoadResult, deliveryUnavailableReason, isFile, loadRunWorkflow, loadWorkflowFile } from "../workflow/load.ts";
+import { hasErrors } from "../workflow/validate.ts";
 import { placeholders } from "../workflow/template.ts";
-import { type Workflow, parseDuration, str } from "../workflow/model.ts";
+import { type Workflow, bool, parseDuration, str } from "../workflow/model.ts";
 
 export const BOARD_DIR = ".board";
 const MAX_LOG = 3000;
@@ -279,6 +280,11 @@ export class RunManager {
             for (const t of own) for (const p of placeholders(t)) if (p.startsWith("inputs.") && !mapped.has(p.slice(7))) inputs.add(p.slice(7));
           }
         }
+        // the dialog refuses to start a run that promises a PR/MR it cannot open
+        if (load.workflow && bool(load.workflow.attrs, "pull_request") && !hasErrors(load.diagnostics)) {
+          const why = deliveryUnavailableReason(loadRunWorkflow(path, this.deliveryPath()));
+          if (why) load.diagnostics.push({ level: "error", message: `pull_request=true, but the delivery as PR/MR is unavailable: ${why}` });
+        }
         result.push({ path, name: load.workflow?.name ?? file, bundled, load, inputs: [...inputs] });
       }
     };
@@ -290,11 +296,15 @@ export class RunManager {
   // ---------------------------------------------------------------- Creating and controlling runs
 
   async createRun(workflowPath: string, title: string, inputs: Record<string, string>): Promise<RunState> {
-    const load = loadWorkflowFile(workflowPath);
+    const load = loadRunWorkflow(workflowPath, this.deliveryPath());
     if (!load.workflow || load.diagnostics.some((d) => d.level === "error")) {
       throw new Error(`Invalid workflow: ${load.diagnostics.filter((d) => d.level === "error").map((d) => d.message).join("; ")}`);
     }
     const workflow = load.workflow;
+    // pull_request=true promises a PR/MR: do not start a run that would end without one
+    if (bool(workflow.attrs, "pull_request") && !workflow.delivery) {
+      throw new Error(`pull_request=true, but the delivery as PR/MR is unavailable: ${deliveryUnavailableReason(load)}`);
+    }
     this.ensureBoardDirs();
 
     const id = shortId();
@@ -340,6 +350,14 @@ export class RunManager {
     if (!s.currentNode) return "The run has not reached a node yet";
     if (!this.options.noGit && !existsSync(s.worktree)) return `The worktree ${s.worktree} no longer exists`;
     if (!existsSync(s.workflowPath)) return `The workflow file ${s.workflowPath} no longer exists`;
+    // interrupted in the delivery: it needs the delivery file to continue
+    if (inDelivery(s)) {
+      const load = loadRunWorkflow(s.workflowPath, this.deliveryPath());
+      if (load.workflow?.delivery !== s.context[DELIVERY_NODE_KEY]) {
+        const why = deliveryUnavailableReason(load) ?? `the delivery node is now ${load.workflow?.delivery}, not ${String(s.context[DELIVERY_NODE_KEY])}`;
+        return `The run stopped in its delivery as PR/MR, which cannot continue: ${why}`;
+      }
+    }
     return undefined;
   }
 
@@ -351,7 +369,7 @@ export class RunManager {
     const blocker = this.resumeBlocker(id);
     if (blocker) throw new Error(blocker);
     const run = this.runs.get(id)!;
-    const load = loadWorkflowFile(run.state.workflowPath);
+    const load = loadRunWorkflow(run.state.workflowPath, this.deliveryPath());
     if (!load.workflow || load.diagnostics.some((d) => d.level === "error")) {
       throw new Error(`Invalid workflow: ${load.diagnostics.filter((d) => d.level === "error").map((d) => d.message).join("; ")}`);
     }
@@ -359,8 +377,64 @@ export class RunManager {
     this.startRunner(run, load.workflow);
   }
 
+  /** Delivery sub-workflow: the repo's .board/workflows/lib/deliver-pr.fabro, otherwise the bundled one */
+  deliveryPath(): string {
+    const own = join(this.boardDir, "workflows", "lib", "deliver-pr.fabro");
+    return isFile(own) ? own : join(BUNDLED_WORKFLOWS, "lib", "deliver-pr.fabro");
+  }
+
+  /** Can this run be delivered as a PR/MR (key p)? Otherwise returns the reason */
+  deliverBlocker(id: string): string | undefined {
+    const check = this.checkDelivery(id);
+    return "blocker" in check ? check.blocker : undefined;
+  }
+
+  /**
+   * Deliver a finished run as a pull/merge request: runs lib/deliver-pr.fabro (push, open the
+   * request, wait for CI ⇄ fix CI) in the run's worktree and branch, like pull_request=true would.
+   */
+  deliver(id: string): void {
+    const check = this.checkDelivery(id);
+    if ("blocker" in check) throw new Error(check.blocker);
+    this.ensureBoardDirs();
+    this.startRunner(check.run, check.workflow, { deliver: true });
+  }
+
+  /**
+   * The rules for p: those of the run state (deliveryStateBlocker, also used by the card), plus
+   * what needs files: worktree, workflow, delivery file, and a non-empty diff. A failed delivery
+   * is retried from its start (prepareDelivery), so its node may have a different ID by now.
+   */
+  private checkDelivery(id: string): { blocker: string } | { run: ManagedRun; workflow: Workflow } {
+    const run = this.runs.get(id);
+    if (!run) return { blocker: "Run not found" };
+    const s = run.state;
+    const blocker = deliveryStateBlocker(s);
+    if (blocker) return { blocker };
+    if (!this.options.noGit && !existsSync(s.worktree)) return { blocker: `The worktree ${s.worktree} no longer exists` };
+    // asked from git like pull_request=true does (state.diff may be stale); the demo has no git
+    const noChanges = `The run has no changes against ${s.baseBranch}: nothing to create a pull/merge request for`;
+    if (this.options.noGit) {
+      if (s.diff?.files === 0) return { blocker: noChanges };
+    } else {
+      try {
+        if (!gitOps.hasCommittedChangesSync(s.worktree, s.baseBranch)) return { blocker: noChanges };
+      } catch {
+        // undecided: pr-create.sh refuses an empty branch anyway
+      }
+    }
+    if (!existsSync(s.workflowPath)) return { blocker: `The workflow file ${s.workflowPath} no longer exists` };
+    const load = loadRunWorkflow(s.workflowPath, this.deliveryPath());
+    if (!load.workflow || hasErrors(load.diagnostics)) {
+      return { blocker: `Invalid workflow: ${load.diagnostics.filter((d) => d.level === "error").map((d) => d.message).join("; ")}` };
+    }
+    const why = deliveryUnavailableReason(load);
+    if (why) return { blocker: `${DELIVERY_UNAVAILABLE}: ${why}` };
+    return { run, workflow: load.workflow };
+  }
+
   /** Start the runner for a run and connect it to persistence, diff and log */
-  private startRunner(managed: ManagedRun, workflow: Workflow): void {
+  private startRunner(managed: ManagedRun, workflow: Workflow, extra: { deliver?: boolean } = {}): void {
     const state = managed.state;
     const executors = this.options.executors?.(state) ?? createLocalExecutors({
       sessionDir: join(this.boardDir, "sessions"),
@@ -377,6 +451,9 @@ export class RunManager {
         this.notify();
       },
       onLog: (entry) => this.appendLog(managed, entry),
+      // from git, not from state.diff: that is refreshed asynchronously and may be stale at the exit
+      ...(this.options.noGit ? {} : { hasChanges: () => gitOps.hasCommittedChanges(state.worktree, state.baseBranch) }),
+      ...extra,
     });
     managed.runner = runner;
     this.persistNow(state);
@@ -489,6 +566,8 @@ export class RunManager {
     if (pr) return `This run was delivered as a pull/merge request (${pr}); merge it there, then remove the run with d`;
     if (s.status === "succeeded") return undefined;
     if (s.status === "running" || s.status === "waiting") return "The run is still active";
+    // the work succeeded, only its delivery failed before a request was opened: merging locally is fine
+    if (s.status === "failed" && inDelivery(s)) return undefined;
     if ((s.versions?.length ?? 0) > 0) return undefined;
     return "Only successfully finished runs or runs with a published version can be merged";
   }

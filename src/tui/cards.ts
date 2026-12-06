@@ -2,7 +2,7 @@
 
 import type { Column } from "../board/columns.ts";
 import { remainingOf } from "../engine/runner.ts";
-import { prUrlOf } from "../engine/state.ts";
+import { deliveryStateBlocker, inDelivery, prUrlOf } from "../engine/state.ts";
 import type { RunState } from "../engine/types.ts";
 import { c, formatDuration, formatRunCost, formatTokens } from "./draw.ts";
 
@@ -108,8 +108,13 @@ export function cardHints(state: RunState, column: Column, compact: boolean): st
       return [k("w", "atch"), k("s", "teer")].join(" ");
     case "merge": {
       const versions = (state.versions?.length ?? 0) > 0;
+      // from the run state only: rules that need files (delivery file, worktree, empty diff) are
+      // checked by the board when p is pressed, before the confirmation
+      const p = deliveryStateBlocker(state) === undefined ? [k("p", "r")] : [];
+      // a failed delivery: retry with p; m only while no request was opened
+      if (state.status === "failed" && inDelivery(state)) return [...(prUrlOf(state) ? [] : [k("m", "erge")]), ...p, k("d", "iscard")].join(" ");
       if (prUrlOf(state)) return k("d", "iscard");
-      if (state.status === "succeeded") return [k("m", "erge"), k("d", "iscard")].join(" ");
+      if (state.status === "succeeded") return [k("m", "erge"), ...p, k("d", "iscard")].join(" ");
       if (state.status === "interrupted" || state.status === "cancelled") {
         return [k("r", "esume"), ...(versions ? [k("m", "erge")] : []), k("d", "iscard")].join(" ");
       }

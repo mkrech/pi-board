@@ -67,6 +67,7 @@ Relative paths are relative to the repo; `--worktrees=<dir>` works too. A direct
 | `a` | answer an open question (human gate or dialog of a pi extension), optionally with a note via `tab` |
 | `D` | diff of the run against the base |
 | `m` | merge a successfully finished run (`--no-ff`), remove worktree and branch; on conflicts, or if the run creates a file that is unversioned in the repo (e.g. an old `.board/check.sh`), nothing is changed |
+| `p` | deliver a successfully finished run as a pull/merge request instead of `m`: push, open the request, wait for CI ⇄ fix CI; also tries a failed delivery again. See [Pull requests](#pull-and-merge-requests) |
 | `d` | discard a finished run (deletes worktree and branch) |
 | `x` | cancel a running run (worktree is kept) |
 | `/` | filter cards |
@@ -150,6 +151,8 @@ digraph Quick {
 | `{{ goal }}`, `{{ inputs.X }}` | placeholders; every `inputs.X` except `task` becomes its own field in the "New Run" dialog |
 | `prompt="@file.md"`, `script="@file.sh"` | file relative to the workflow file, read in at load time; in scripts, placeholders are shell-quoted, so write them without quotes (`spec={{ inputs.spec }}`, not `"{{ inputs.spec }}"`); `pi-board check` warns about quoted ones |
 | `phase="plan"`, `"work"`, `"verify"` (pi-board) | column while the node runs: `plan` and `work` in Working, `verify` in Verify; from the first `verify` the card stays in Verify, except for `plan`. Without it: command nodes are `verify`, all others `work` |
+| `pull_request=true` on the graph (pi-board; in Fabro `[run.pull_request]` in the run config) | after a successful run, deliver it as a pull/merge request automatically; see [Pull requests](#pull-and-merge-requests) |
+| `delivery=true` on the graph (pi-board) | marks a sub-workflow as a delivery as PR/MR, like `lib/deliver-pr.fabro`; a workflow that contains one delivers itself, so `pull_request=true` does not deliver it again |
 
 Command nodes and pi see the environment variables `PI_BOARD=1`, `PI_BOARD_RUN_ID`, `PI_BOARD_TITLE`, `PI_BOARD_BRANCH` and `PI_BOARD_BASE_BRANCH`. Because pi-board commits a checkpoint after every stage, a plain `git diff` is usually empty; the changes of a run are shown by `git diff "$PI_BOARD_BASE_BRANCH"...HEAD`.
 
@@ -165,7 +168,7 @@ Bundled in `examples/workflows/`:
 | `implement-plan` | toolchain → preflight compile → preflight lint ⇄ fix → implement (TDD) → simplify ×2 → verify ⇄ fixup; port of [Fabro's implement-plan](https://github.com/fabro-sh/fabro/tree/main/.fabro/workflows/implement-plan), deviations in the file header | task, `plan` |
 | `versions` | next → checks ⇄ fix (green = version vN) → audit → next version until the goal is reached, budget is used up or stop (`f`); see [below](#versions-and-time-budget) | task |
 | `goal` | work ⇄ Completion Audit (Done/Continue) → verify ⇄ fixup; from [Fabro](https://github.com/fabro-sh/fabro/tree/main/.fabro/workflows/goal), the audit runs in its own session (`#audit` in the stylesheet) | task |
-| `forge-pr` | `create-plan-from-task` → accept plan → `implement-plan` (both as sub-workflows) → push and open PR/MR → wait for CI ⇄ fix CI; see [Pull requests](#pull-and-merge-requests) | task |
+| `forge-pr` | `create-plan-from-task` → accept plan → `implement-plan` → push gate → `lib/deliver-pr` (PR/MR → wait for CI ⇄ fix CI), all three as sub-workflows; see [Pull requests](#pull-and-merge-requests) | task |
 
 What the planning and implementation workflows do in detail:
 
@@ -199,13 +202,28 @@ Then the parent's edges decide, e.g. `implement -> publish [condition="outcome=s
 
 ### Pull and merge requests
 
-`forge-pr` delivers a run as a pull request (GitHub) or merge request (GitLab) instead of a local merge:
+Any run can be delivered as a pull request (GitHub) or merge request (GitLab) instead of a local merge. As in Fabro, this is not a node of the workflow graph but a step after the run (Fabro switches it on per workflow in `workflow.toml`, pi-board with `pull_request=true` or `p`): the same `quick` or `feature` run ends either with `m` or as a PR/MR. There are three ways:
+
+- **`p` on a finished run** in the Merge column, after reviewing it with `D`. Works for successful runs of any workflow
+- **`pull_request=true`** in the graph of the workflow you start: after a successful run, the delivery follows automatically, without asking. Ignored in sub-workflows and in workflows that deliver themselves (like `forge-pr`, so its "Keep local" stays local; `pi-board check` warns)
+- **as a sub-workflow** where a workflow wants it, e.g. `forge-pr` after its push gate
+
+Not delivered, neither with `p` nor automatically: runs with versions (merge those with `m`; a PR/MR would also contain the work after the last version), runs that reached the exit after a failed stage, and runs without changes against the base branch (`pull_request=true` skips them and notes it in the log, `p` refuses them). Unlike Fabro, there is no `force` for unsuccessful runs: a run that did not succeed is resumed, fixed or discarded, not delivered. The delivery runs without the run's time budget and soft stop. Requests are opened ready for review (Fabro defaults to drafts) and without auto-merge.
+
+A workflow that delivers itself, like `forge-pr`, contains a sub-workflow marked with `graph [delivery=true]` (as `lib/deliver-pr.fabro` is, also as an inline copy); `pull_request=true` does not deliver it a second time. This is decided from the graph, not from the path a run takes: a delivery on a branch the run did not take still counts.
+
+All three run the building block `lib/deliver-pr.fabro` in the run's worktree and branch; its stages appear as `deliver/…` on the card (in `forge-pr`, `p` uses `deliver_pr/…`, because `forge-pr` has a node `deliver` of its own). The "New Run" dialog does not list it. pi-board uses `.board/workflows/lib/deliver-pr.fabro` of the repo if it exists (`pi-board init` copies it), otherwise the bundled one; without a usable file `p` says so before asking, and the dialog refuses workflows with `pull_request=true`. If the delivery fails, the run fails with the reason; fix the cause (e.g. `gh auth login`) and press `p` again, the delivery starts afresh and an open request of the branch is reused. As long as no request was opened, `m` still merges the run locally.
+
+`forge-pr` plans first and implements the plan:
 
 1. `plan`: `create-plan-from-task` writes `plan.md` and missing checks; `find_plan` puts its path into the context
 2. gate "Accept plan?": `[A] Accept`, or `[R] Revise` with a note
 3. `implement`: `implement-plan` with the plan from step 1
-4. gate "Push and open PR/MR?": `[P] Push`, or `[K] Keep local` (then merge with `m` as usual)
-5. `pr`: pushes `run/<id>` to `origin` and opens the request against the base branch (title = run title, body = the plan); an open request of the branch is reused
+4. gate "Push and open PR/MR?": `[P] Push` continues with `deliver`, `[K] Keep local` ends the run (then `m`, or `p` later)
+
+What `deliver-pr` does:
+
+5. `pr`: pushes `run/<id>` to `origin` and opens the request against the base branch (title = run title, body = the run's `plan.md` if there is one); an open request of the branch is reused
 6. `ci`: waits for the checks (GitHub) or the pipeline (GitLab), at most 60 minutes; red → `fix_ci` reads the logs, fixes, and it goes back to `pr`. Only a red CI goes to `fix_ci` (`ci-wait.sh` sets the label `ci_red`, edge `condition="preferred_label=ci_red"`); a missing or logged-out `gh`/`glab`, an API error or the 60-minute timeout end the run with their `FAIL:` line (on GitHub, when `gh pr checks --watch` fails, the script reads the checks again and labels only failed or canceled checks as `ci_red`). The PR/MR stays open
 
 Prerequisites: `origin` points to GitHub or GitLab (detected from the URL; for self-hosted instances set `PI_BOARD_FORGE=github` or `gitlab` in the environment of pi-board), and `gh` or `glab` is installed and logged in (`gh auth login`, `glab auth login`). pi-board itself handles no tokens and pushes only after the gate. A missing or logged-out CLI and API errors fail the step with a `FAIL:` line; only a branch without any CI (nothing shows up within about a minute) counts as green, as do GitLab pipelines that are skipped or wait for a manual job.
@@ -317,9 +335,9 @@ node scripts/e2e.ts         # quick workflow with real pi in a throwaway repo
 | `src/exec/` | pi RPC client, shell, git (worktrees, merge with conflict and collision checks) |
 | `src/board/` | RunManager (worktrees, state, logs), column mapping, lock, templates for `check.sh` |
 | `src/tui/` | board, detail, watch, diff, dialogs |
-| `examples/workflows/` | example workflows, `prompts/` and `scripts/` |
+| `examples/workflows/` | example workflows, `prompts/`, `scripts/` and the delivery building block `lib/deliver-pr.fabro` |
 | `docs/` | `decisions.md` (deviations from Fabro), `ideas.md` (ideas without order), `architecture.svg` |
 
 ## Security
 
-pi runs with your normal permissions in the worktree; command nodes execute shell commands from the workflow. Both can read and write outside the worktree, e.g. in the home directory. Only start workflows you trust; a sub-workflow runs with the same rights as its parent. `forge-pr` pushes to `origin` and opens requests with your `gh`/`glab` login, but only after the "Push" gate. Isolation (own VM, microVM per run) is described in [docs/ideas.md](docs/ideas.md).
+pi runs with your normal permissions in the worktree; command nodes execute shell commands from the workflow. Both can read and write outside the worktree, e.g. in the home directory. Only start workflows you trust; a sub-workflow runs with the same rights as its parent. The delivery as PR/MR pushes to `origin` and opens requests with your `gh`/`glab` login: after `p` and its confirmation, after the push gate of `forge-pr`, or automatically in workflows with `pull_request=true`. Isolation (own VM, microVM per run) is described in [docs/ideas.md](docs/ideas.md).

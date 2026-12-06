@@ -182,6 +182,13 @@ export function validateWorkflow(workflow: Workflow): Diagnostic[] {
   }
   const budget = str(workflow.attrs, "budget");
   if (budget !== undefined && !parseDuration(budget)) error(`budget "${budget}" is not a duration (e.g. 20m, 1h)`);
+  if (str(workflow.attrs, "pull_request") !== undefined && bool(workflow.attrs, "pull_request") === undefined) {
+    error("Graph attribute pull_request must be true or false");
+  }
+  if (str(workflow.attrs, "delivery") !== undefined && bool(workflow.attrs, "delivery") === undefined) {
+    error("Graph attribute delivery must be true or false");
+  }
+  // pull_request=true together with an own delivery node is reported in load.ts, after expansion
   if (str(workflow.attrs, "budget_steer") !== undefined && bool(workflow.attrs, "budget_steer") === undefined) {
     error("Graph attribute budget_steer must be true or false");
   }
