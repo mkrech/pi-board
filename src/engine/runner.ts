@@ -794,7 +794,19 @@ export class WorkflowRunner {
       // A line "FAIL: …" (or "ERROR:", "Fehler:") in the output says more than the exit code
       const failText = failLine(result.output);
       const reason = failText ? `exit ${result.exitCode}: ${failText}` : `exit ${result.exitCode}`;
-      return { outcome: { status: "failed", failureReason: reason }, summary: failText ?? `exit ${result.exitCode}`, context };
+      const outcome: StageOutcome = { status: "failed", failureReason: reason };
+      // A routing command may say where its failure should go, e.g. ci-wait.sh marks a red CI with
+      // preferred_next_label "ci_red" so that only real CI failures reach fix_ci, not a logged-out
+      // gh or a timeout. The exit code decides the outcome: it stays failed whatever the JSON says.
+      if (str(node.attrs, "output_schema") === "routing") {
+        const { directive } = extractDirective(result.output);
+        if (directive) {
+          Object.assign(context, directive.context_updates ?? {});
+          if (directive.preferred_next_label) outcome.preferredLabel = directive.preferred_next_label;
+          if (directive.suggested_next_ids) outcome.suggestedNextIds = directive.suggested_next_ids;
+        }
+      }
+      return { outcome, summary: failText ?? `exit ${result.exitCode}`, context };
     }
     if (str(node.attrs, "output_schema") === "routing") {
       const { directive, error } = extractDirective(result.output);

@@ -10,7 +10,8 @@ import { BUNDLED_WORKFLOWS } from "../src/board/manager.ts";
 import { runShell } from "../src/exec/local.ts";
 import { extractDirective } from "../src/workflow/routing.ts";
 import { createRunState } from "../src/engine/state.ts";
-import { loadWorkflowSource } from "../src/workflow/load.ts";
+import { loadWorkflowFile, loadWorkflowSource } from "../src/workflow/load.ts";
+import { selectNext } from "../src/workflow/select.ts";
 import { cardHints, statusLine } from "../src/tui/cards.ts";
 import { renderDetail } from "../src/tui/detail-view.ts";
 
@@ -170,11 +171,18 @@ describe("forge: pr-create.sh", () => {
   });
 });
 
+const GREEN = '{"outcome":"succeeded"}';
+const RED = '{"outcome":"failed","preferred_next_label":"ci_red"}';
+function lastLine(output: string): string {
+  return output.trim().split("\n").at(-1)!.trim();
+}
+
 describe("forge: ci-wait.sh", () => {
   it("GitHub: green checks pass", async () => {
     const r = await run("ci-wait.sh", setup("github"), { FAKE_CHECKS: '[{"name":"ci"}]' });
     assert.equal(r.exitCode, 0, r.output);
     assert.match(r.calls, /gh pr checks run\/r1 --watch/);
+    assert.equal(lastLine(r.output), GREEN);
   });
 
   it("GitHub: red checks fail with the logs of the failed jobs", async () => {
@@ -182,12 +190,14 @@ describe("forge: ci-wait.sh", () => {
     assert.equal(r.exitCode, 1);
     assert.match(r.output, /boom in job/);
     assert.match(r.output, /^FAIL: CI checks of run\/r1 failed/m);
+    assert.equal(lastLine(r.output), RED);
   });
 
   it("GitHub: without checks there is nothing to wait for", async () => {
     const r = await run("ci-wait.sh", setup("github"));
     assert.equal(r.exitCode, 0, r.output);
     assert.match(r.output, /No CI checks reported/);
+    assert.equal(lastLine(r.output), GREEN);
   });
 
   it("GitLab: a failed pipeline fails with the job traces", async () => {
@@ -195,6 +205,7 @@ describe("forge: ci-wait.sh", () => {
     assert.equal(r.exitCode, 1);
     assert.match(r.output, /trace boom/);
     assert.match(r.output, /^FAIL: CI pipeline of run\/r1 failed/m);
+    assert.equal(lastLine(r.output), RED);
     assert.match(r.calls, /glab api projects\/:id\/pipelines --method GET -f ref=run\/r1 -f per_page=1/);
     assert.match(r.calls, /glab api projects\/:id\/pipelines\/9\/jobs --method GET -f scope\[\]=failed/);
   });
@@ -220,18 +231,45 @@ describe("forge: ci-wait.sh", () => {
     const lab = await run("ci-wait.sh", setup("gitlab"), { FAKE_API_ERROR: "404 Project Not Found" });
     assert.equal(lab.exitCode, 1);
     assert.match(lab.output, /404 Project Not Found[\s\S]*^FAIL: could not read the pipelines of run\/r1/m);
+
+    // no ci_red label: these failures must not reach fix_ci
+    for (const r of [missing, auth, api, lab]) assert.doesNotMatch(r.output, /ci_red/);
   });
 
   it("GitLab: skipped pipelines and pipelines waiting for a manual job count as done", async () => {
     for (const status of ["skipped", "manual"]) {
       const r = await run("ci-wait.sh", setup("gitlab"), { FAKE_PIPELINE: `[{"id":9,"status":"${status}","web_url":"u"}]` });
       assert.equal(r.exitCode, 0, `${status}: ${r.output}`);
+      assert.equal(lastLine(r.output), GREEN);
     }
   });
 
   it("GitLab: a successful pipeline passes", async () => {
     const r = await run("ci-wait.sh", setup("gitlab"), { FAKE_PIPELINE: '[{"id":9,"status":"success","web_url":"u"}]' });
     assert.equal(r.exitCode, 0, r.output);
+    assert.equal(lastLine(r.output), GREEN);
+  });
+});
+
+describe("forge-pr: which CI failures reach fix_ci", () => {
+  const { workflow } = loadWorkflowFile(join(BUNDLED_WORKFLOWS, "forge-pr.fabro"));
+  assert.ok(workflow);
+
+  it("green CI ends the run", () => {
+    assert.equal(selectNext(workflow, "ci", { status: "succeeded" }, {}).next, "exit");
+  });
+
+  it("red CI (label ci_red from ci-wait.sh) goes to fix_ci", () => {
+    const sel = selectNext(workflow, "ci", { status: "failed", preferredLabel: "ci_red" }, {});
+    assert.equal(sel.next, "fix_ci");
+    // the condition must be what selects the edge; the old unconditional edge also reached fix_ci
+    assert.match(sel.reason, /condition preferred_label=ci_red/);
+  });
+
+  it("other failures (logged out, API error, timeout) end the run", () => {
+    const sel = selectNext(workflow, "ci", { status: "failed", failureReason: "Timeout" }, { preferred_label: "ci_red" });
+    assert.equal(sel.next, undefined);
+    assert.equal(sel.status, "failed");
   });
 });
 

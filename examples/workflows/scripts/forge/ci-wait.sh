@@ -1,6 +1,10 @@
 # Waits for the CI of the run branch: GitHub checks of the pull request (gh pr checks --watch)
 # or the latest GitLab pipeline of the branch. Green: exit 0. Red: the logs of the failed
 # jobs (tail) and a FAIL line, exit 1; the next stage reads them from the context.
+# Routing (output_schema="routing"): the last line is routing JSON. Green: outcome succeeded.
+# Red CI: preferred_next_label "ci_red", so a workflow can send only real CI failures to a fix
+# stage (condition="preferred_label=ci_red"); every other failure (gh/glab missing or logged
+# out, API error, timeout of the node) has no label and ends the run with its FAIL line.
 # Without CI (no checks or pipeline within about a minute) the step counts as green; a missing or
 # logged-out gh/glab and API errors fail with a FAIL line instead. GitLab pipelines that are
 # skipped or wait for a manual job count as done.
@@ -23,6 +27,16 @@ field() {
   node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let j;try{j=JSON.parse(s||"null")}catch{j=null}const x=Array.isArray(j)?j[0]:j;process.stdout.write(x&&x[process.argv[1]]!=null?String(x[process.argv[1]]):"")})' "$1"
 }
 
+# routing JSON as the last line of the output (see header)
+green() {
+  echo '{"outcome":"succeeded"}'
+  exit 0
+}
+red() {
+  echo "FAIL: $1"
+  echo '{"outcome":"failed","preferred_next_label":"ci_red"}'
+  exit 1
+}
 case "$forge" in
   github) cli=gh ;;
   gitlab) cli=glab ;;
@@ -55,21 +69,20 @@ if [ "$forge" = github ]; then
     i=$((i + 1))
     if [ "$i" -gt "$appear" ]; then
       echo "No CI checks reported for $branch, nothing to wait for"
-      exit 0
+      green
     fi
     sleep 5
   done
   if gh pr checks "$branch" --watch --interval "$poll" 2>&1; then
     echo "CI green"
-    exit 0
+    green
   fi
   run=$(gh run list --branch "$branch" --status failure --limit 1 --json databaseId 2>/dev/null | field databaseId)
   if [ -n "$run" ]; then
     echo "--- failed jobs of run $run (tail) ---"
     gh run view "$run" --log-failed 2>&1 | tail -n 150
   fi
-  echo "FAIL: CI checks of $branch failed"
-  exit 1
+  red "CI checks of $branch failed"
 else
   i=0
   while :; do
@@ -84,11 +97,11 @@ else
     case "$status" in
       success | skipped)
         echo "CI done: $status (pipeline $(printf '%s' "$json" | field web_url))"
-        exit 0
+        green
         ;;
       manual)
         echo "Pipeline waits for a manual job, not waiting for it ($(printf '%s' "$json" | field web_url))"
-        exit 0
+        green
         ;;
       failed | canceled)
         pipeline=$(printf '%s' "$json" | field id)
@@ -98,14 +111,13 @@ else
           echo "--- job $job (tail) ---"
           glab api "projects/:id/jobs/$job/trace" 2>&1 | tail -n 100
         done
-        echo "FAIL: CI pipeline of $branch $status"
-        exit 1
+        red "CI pipeline of $branch $status"
         ;;
       "")
         i=$((i + 1))
         if [ "$i" -gt "$appear" ]; then
           echo "No pipeline for $branch, nothing to wait for"
-          exit 0
+          green
         fi
         sleep 5
         ;;

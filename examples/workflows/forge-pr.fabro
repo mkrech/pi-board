@@ -2,7 +2,7 @@
 // delivers the result as a pull request (GitHub) or merge request (GitLab) instead of a local merge.
 //
 //   plan (create-plan-from-task) → accept plan → implement (implement-plan)
-//   → push and open PR/MR → wait for CI ⇄ fix CI → done
+//   → push and open PR/MR → wait for CI ⇄ fix CI (only when the CI is red) → done
 //
 // The child workflows are the bundled files next to this one; they run in the same worktree and
 // branch, their stages appear as plan/… and implement/… on the card. implement gets the plan path
@@ -23,7 +23,7 @@ digraph ForgePR {
     implement [label="Implement", shape=house, stack.child_workflow="implement-plan.fabro", inputs.plan="{{ context.plan_path }}"]
     publish   [label="Push and open PR/MR?", shape=hexagon]
     pr        [label="Open PR/MR", shape=parallelogram, phase="verify", output_schema="routing", script="@scripts/forge/pr-create.sh"]
-    ci        [label="Wait for CI", shape=parallelogram, phase="verify", timeout="60m", script="@scripts/forge/ci-wait.sh"]
+    ci        [label="Wait for CI", shape=parallelogram, phase="verify", timeout="60m", output_schema="routing", script="@scripts/forge/ci-wait.sh"]
     fix_ci    [label="Fix CI", phase="verify", max_visits=3, prompt="@prompts/forge/ci-fix.md"]
 
     start -> plan
@@ -36,6 +36,8 @@ digraph ForgePR {
     publish -> exit [label="[K] Keep local"]
     pr -> ci [condition="outcome=succeeded"]
     ci -> exit   [condition="outcome=succeeded"]
-    ci -> fix_ci
+    // only a red CI goes to fix_ci (ci-wait.sh sets the label); a logged-out gh/glab, an API
+    // error or the timeout end the run with their FAIL line instead of a pointless fix round
+    ci -> fix_ci [condition="preferred_label=ci_red"]
     fix_ci -> pr
 }

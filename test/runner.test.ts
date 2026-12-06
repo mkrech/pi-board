@@ -669,3 +669,57 @@ describe("WorkflowRunner", () => {
     assert.match(final.history[1]?.error ?? "", /pi not found/);
   });
 });
+
+describe("routing on failed command nodes", () => {
+  const WF = `digraph R {
+    graph [goal="g"]
+    start [shape=Mdiamond] exit [shape=Msquare]
+    ci  [script="ci", output_schema="routing"]
+    fix [prompt="fix"]
+    start -> ci
+    ci -> exit [condition="outcome=succeeded"]
+    ci -> fix  [condition="preferred_label=ci_red"]
+    fix -> ci
+  }`;
+
+  /** outputs: per run of the command, exit code and output */
+  function routingSetup(outputs: { exitCode: number; output: string }[]) {
+    const { workflow, diagnostics } = loadWorkflowSource(WF);
+    assert.ok(workflow);
+    assert.deepEqual(diagnostics.filter((d) => d.level === "error"), []);
+    const state: RunState = createRunState({
+      id: "r1", title: "t", workflow, workflowPath: "/tmp/wf.fabro", repo: "/tmp/repo", repoName: "repo",
+      worktree: "/tmp/repo-run-r1", branch: "run/r1", baseBranch: "main", inputs: {},
+    });
+    const { executors } = mockExecutors({}, () => state.currentNode ?? "");
+    const queue = [...outputs];
+    executors.runCommand = async () => ({ ...(queue.shift() ?? { exitCode: 0, output: '{"outcome":"succeeded"}' }), timedOut: false });
+    return { runner: new WorkflowRunner(workflow, state, executors), state };
+  }
+
+  const RED = 'logs\nFAIL: CI red\n{"outcome":"failed","preferred_next_label":"ci_red","context_updates":{"ci_note":"x"}}';
+  const GREEN = 'CI green\n{"outcome":"succeeded"}';
+
+  it("a failed command with a label in its routing JSON takes the labelled edge", async () => {
+    const { runner } = routingSetup([{ exitCode: 1, output: RED }, { exitCode: 0, output: GREEN }]);
+    const final = await runner.run();
+    assert.equal(final.status, "succeeded", final.error);
+    assert.deepEqual(final.history.map((s) => `${s.nodeId}:${s.status}`), ["start:succeeded", "ci:failed", "fix:succeeded", "ci:succeeded", "exit:succeeded"]);
+    assert.equal(final.history[1]!.summary, "CI red");
+    assert.equal(final.context.ci_note, "x");
+  });
+
+  it("a failed command without routing JSON ends the run instead of reaching the fix stage", async () => {
+    const { runner } = routingSetup([{ exitCode: 1, output: "FAIL: gh is not logged in" }]);
+    const final = await runner.run();
+    assert.equal(final.status, "failed");
+    assert.deepEqual(final.history.map((s) => s.nodeId), ["start", "ci"]);
+  });
+
+  it("the exit code decides the outcome, not the JSON", async () => {
+    const { runner } = routingSetup([{ exitCode: 1, output: '{"outcome":"succeeded"}' }]);
+    const final = await runner.run();
+    assert.equal(final.status, "failed");
+    assert.deepEqual(final.history.map((s) => `${s.nodeId}:${s.status}`), ["start:succeeded", "ci:failed"]);
+  });
+});

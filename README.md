@@ -145,7 +145,7 @@ digraph Quick {
 | `house` + `stack.child_workflow="file.fabro"` | sub-workflow: runs another workflow inside this run; see [Sub-workflows](#sub-workflows) |
 | `thread_id` + `fidelity="full"` | one pi session across several nodes; follow-up nodes get "New since your last stage" (e.g. the check output) |
 | `model_stylesheet`, `model`, `provider`, `reasoning_effort` | `--model`, `--provider`, `--thinking`; see [Models](#models) |
-| `output_schema="routing"` | routing JSON at the end of the response, with correction rounds |
+| `output_schema="routing"` | routing JSON at the end of the response, with correction rounds; on command nodes the last JSON line of the output. If the command fails (exit ≠ 0), the JSON can still choose the edge (`preferred_next_label`, `suggested_next_ids`, `context_updates`), the outcome stays `failed` |
 | `max_visits`, `max_node_visits`, `max_retries`, `on_failure`, `retry_target`, `goal_gate`, `timeout` | as in Fabro |
 | `{{ goal }}`, `{{ inputs.X }}` | placeholders; every `inputs.X` except `task` becomes its own field in the "New Run" dialog |
 | `prompt="@file.md"`, `script="@file.sh"` | file relative to the workflow file, read in at load time; in scripts, placeholders are shell-quoted, so write them without quotes (`spec={{ inputs.spec }}`, not `"{{ inputs.spec }}"`); `pi-board check` warns about quoted ones |
@@ -206,7 +206,7 @@ Then the parent's edges decide, e.g. `implement -> publish [condition="outcome=s
 3. `implement`: `implement-plan` with the plan from step 1
 4. gate "Push and open PR/MR?": `[P] Push`, or `[K] Keep local` (then merge with `m` as usual)
 5. `pr`: pushes `run/<id>` to `origin` and opens the request against the base branch (title = run title, body = the plan); an open request of the branch is reused
-6. `ci`: waits for the checks (GitHub) or the pipeline (GitLab), at most 60 minutes; red → `fix_ci` reads the logs, fixes, and it goes back to `pr`
+6. `ci`: waits for the checks (GitHub) or the pipeline (GitLab), at most 60 minutes; red → `fix_ci` reads the logs, fixes, and it goes back to `pr`. Only a red CI goes to `fix_ci` (`ci-wait.sh` sets the label `ci_red`, edge `condition="preferred_label=ci_red"`); a missing or logged-out `gh`/`glab`, an API error or the 60-minute timeout end the run with their `FAIL:` line (on GitHub an error during `gh pr checks --watch` cannot be told apart from red checks and goes to `fix_ci`). The PR/MR stays open
 
 Prerequisites: `origin` points to GitHub or GitLab (detected from the URL; for self-hosted instances set `PI_BOARD_FORGE=github` or `gitlab` in the environment of pi-board), and `gh` or `glab` is installed and logged in (`gh auth login`, `glab auth login`). pi-board itself handles no tokens and pushes only after the gate. A missing or logged-out CLI and API errors fail the step with a `FAIL:` line; only a branch without any CI (nothing shows up within about a minute) counts as green, as do GitLab pipelines that are skipped or wait for a manual job.
 
