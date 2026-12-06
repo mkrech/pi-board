@@ -8,7 +8,7 @@ pi-board runs a subset of the [Fabro workflow language](https://docs.fabro.sh/re
 |---|---|
 | Language, UI | TypeScript (Node ≥ 22.18, type stripping), `@earendil-works/pi-tui` on the alternate screen |
 | Agent | pi via `pi --mode rpc`, a small client of its own (`src/exec/pi-rpc.ts`) instead of `RpcClient`, because the latter starts `node dist/cli.js` and does not forward extension dialogs |
-| Isolation | one git worktree per run: `../<repo>-run-<id>`, branch `run/<id>`, base = branch checked out at start |
+| Isolation | one git worktree per run: `../<repo>-run-<id>`, or `<dir>/<repo>-run-<id>` with `--worktrees <dir>` / `PI_BOARD_WORKTREES` (relative to the repo; a directory inside the repo is excluded via `info/exclude`), branch `run/<id>`, base = branch checked out at start |
 | Checkpoints | commit after every agent and command stage if something changed (`pi-board(<id>): <node> #<visit>`) |
 | Merge | local `git merge --no-ff` into the base branch; prerequisite: the base is checked out and clean in the main checkout. Afterwards remove worktree and branch |
 | Workflows | `.board/workflows/*.fabro` in the repo, plus the examples from `examples/workflows` |

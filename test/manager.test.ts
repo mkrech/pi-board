@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
-import { BUNDLED_WORKFLOWS, RunManager } from "../src/board/manager.ts";
+import { BUNDLED_WORKFLOWS, RunManager, escapeGitignore } from "../src/board/manager.ts";
 import type { Executors, RunState } from "../src/engine/types.ts";
 import { commitAll, headCommit, tagHead } from "../src/exec/git.ts";
 import { runShell } from "../src/exec/local.ts";
@@ -381,5 +381,107 @@ describe("RunManager with git", () => {
     const manager = new RunManager({ repo: root, executors: fakeExecutors });
     const quick = manager.listWorkflows().find((w) => w.name === "Quick")!;
     await assert.rejects(manager.createRun(quick.path, "Z", { task: "Z" }), /no commit yet/);
+  });
+});
+
+describe("RunManager: worktree directory", () => {
+  it("puts worktrees into a directory inside the repo and keeps it out of git status", async () => {
+    const repo = makeRepo();
+    const manager = new RunManager({ repo, executors: fakeExecutors, worktreeDir: ".worktrees" });
+    const mini = manager.listWorkflows().find((w) => w.name === "Mini")!;
+    const state = await manager.createRun(mini.path, "Feature X", { task: "Feature X" });
+    assert.equal(state.worktree, join(repo, ".worktrees", `app-run-${state.id}`));
+    assert.ok(existsSync(state.worktree));
+    await waitFor(() => state.status === "succeeded" || state.status === "failed");
+    assert.equal(state.status, "succeeded", state.error);
+    assert.match(readFileSync(join(repo, ".git", "info", "exclude"), "utf8"), /^\/\.worktrees\/$/m);
+    assert.equal(git(repo, "status", "--porcelain"), "");
+    await manager.merge(state.id);
+    assert.equal(readFileSync(join(repo, "feature.txt"), "utf8"), "new\n");
+    assert.ok(!existsSync(state.worktree), "worktree is removed");
+  });
+
+  it("accepts an absolute directory outside the repo and creates it", async () => {
+    const repo = makeRepo();
+    const dir = join(dirname(repo), "elsewhere", "wt");
+    const manager = new RunManager({ repo, executors: fakeExecutors, worktreeDir: dir });
+    const mini = manager.listWorkflows().find((w) => w.name === "Mini")!;
+    const state = await manager.createRun(mini.path, "Feature X", { task: "Feature X" });
+    assert.equal(state.worktree, join(dir, `app-run-${state.id}`));
+    await waitFor(() => state.status === "succeeded" || state.status === "failed");
+    assert.doesNotMatch(readFileSync(join(repo, ".git", "info", "exclude"), "utf8"), /elsewhere/);
+  });
+
+  it("defaults to next to the repo", async () => {
+    const repo = makeRepo();
+    const manager = new RunManager({ repo, executors: fakeExecutors });
+    const mini = manager.listWorkflows().find((w) => w.name === "Mini")!;
+    const state = await manager.createRun(mini.path, "Feature X", { task: "Feature X" });
+    assert.equal(state.worktree, join(dirname(repo), `app-run-${state.id}`));
+    await waitFor(() => state.status === "succeeded" || state.status === "failed");
+  });
+});
+
+describe("RunManager: worktree directory edge cases", () => {
+  it("excludes worktrees placed directly in the repo root (--worktrees .)", async () => {
+    const repo = makeRepo();
+    const manager = new RunManager({ repo, executors: fakeExecutors, worktreeDir: "." });
+    const mini = manager.listWorkflows().find((w) => w.name === "Mini")!;
+    const state = await manager.createRun(mini.path, "Feature X", { task: "Feature X" });
+    assert.equal(state.worktree, join(repo, `app-run-${state.id}`));
+    await waitFor(() => state.status === "succeeded" || state.status === "failed");
+    assert.equal(git(repo, "status", "--porcelain"), "");
+  });
+  it("keeps state and worktrees out of git status when the repo is itself a linked worktree", async () => {
+    const main = makeRepo();
+    const linked = join(dirname(main), "linked");
+    git(main, "worktree", "add", "-q", "-b", "side", linked);
+    const manager = new RunManager({ repo: linked, executors: fakeExecutors, worktreeDir: ".worktrees" });
+    const mini = manager.listWorkflows().find((w) => w.name === "Mini")!;
+    const state = await manager.createRun(mini.path, "Feature X", { task: "Feature X" });
+    assert.equal(state.worktree, join(linked, ".worktrees", `linked-run-${state.id}`));
+    await waitFor(() => state.status === "succeeded" || state.status === "failed");
+    assert.equal(git(linked, "status", "--porcelain"), "");
+  });
+
+  it("excludes a worktree directory inside the repo whose name has pattern characters", async () => {
+    const repo = makeRepo();
+    mkdirSync(join(repo, "wtX")); // must stay visible: "wt*" or a character class would hide it
+    writeFileSync(join(repo, "wtX", "keep.txt"), "x");
+    for (const dir of ["wt[1]", "wt*"]) {
+      const manager = new RunManager({ repo, executors: fakeExecutors, worktreeDir: dir });
+      const mini = manager.listWorkflows().find((w) => w.name === "Mini")!;
+      const state = await manager.createRun(mini.path, "Feature X", { task: "Feature X" });
+      await waitFor(() => state.status === "succeeded" || state.status === "failed");
+    }
+    assert.equal(git(repo, "status", "--porcelain"), "?? wtX/\n");
+  });
+
+  it("refuses a worktree directory that is a file", async () => {
+    const repo = makeRepo();
+    const file = join(dirname(repo), "not-a-dir");
+    writeFileSync(file, "x");
+    const manager = new RunManager({ repo, executors: fakeExecutors, worktreeDir: file });
+    const mini = manager.listWorkflows().find((w) => w.name === "Mini")!;
+    await assert.rejects(manager.createRun(mini.path, "Feature X", { task: "Feature X" }), /is a file, not a directory/);
+  });
+});
+
+describe("escapeGitignore", () => {
+  it("makes the repo-root pattern match repo names with pattern characters literally", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "pi-board-ign-")));
+    roots.push(root);
+    git(root, "init", "-q");
+    for (const name of ["app[1]", "a*b", "plain", "q?x"]) {
+      writeFileSync(join(root, ".gitignore"), `/${escapeGitignore(name)}-run-*/\n`);
+      mkdirSync(join(root, `${name}-run-abc`), { recursive: true });
+      writeFileSync(join(root, `${name}-run-abc`, "f"), "x");
+      // check-ignore exits 0 when the path is ignored
+      assert.match(git(root, "check-ignore", `${name}-run-abc/f`), /-run-abc\/f/, name);
+    }
+    writeFileSync(join(root, ".gitignore"), `/${escapeGitignore("a*b")}-run-*/\n`);
+    mkdirSync(join(root, "aXXb-run-abc"));
+    writeFileSync(join(root, "aXXb-run-abc", "f"), "x");
+    assert.throws(() => git(root, "check-ignore", "aXXb-run-abc/f")); // "*" is literal, not a wildcard
   });
 });

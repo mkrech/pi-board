@@ -22,8 +22,28 @@ Usage:
 
 Options:
   --pi <command>             pi command (default: pi, or PI_BOARD_PI)
+  --worktrees <dir>          directory for the worktrees of new runs, absolute or relative to the
+                             repo (default: next to the repo, or PI_BOARD_WORKTREES)
   -h, --help                 this help
 `;
+
+/**
+ * Remove every `--name value` / `--name=value` from args and return the last value (later
+ * occurrences win, as usual for CLI options). Values must not start with "-".
+ */
+function takeOption(args: string[], name: string): string | undefined {
+  let result: string | undefined;
+  for (;;) {
+    const i = args.findIndex((a) => a === name || a.startsWith(`${name}=`));
+    if (i === -1) return result;
+    const arg = args[i]!;
+    const inline = arg.startsWith(`${name}=`);
+    const value = inline ? arg.slice(name.length + 1) : args[i + 1];
+    if (!value || value.startsWith("-")) throw new Error(`${name} needs a value`);
+    args.splice(i, inline ? 1 : 2);
+    result = value;
+  }
+}
 
 function check(files: string[]): number {
   if (files.length === 0) {
@@ -106,11 +126,14 @@ async function main(): Promise<number> {
     console.log(HELP);
     return 0;
   }
-  const piIdx = args.indexOf("--pi");
   let piCommand: string | undefined;
-  if (piIdx !== -1) {
-    piCommand = args[piIdx + 1];
-    args.splice(piIdx, 2);
+  let worktreeDir = process.env.PI_BOARD_WORKTREES || undefined;
+  try {
+    piCommand = takeOption(args, "--pi") ?? piCommand;
+    worktreeDir = takeOption(args, "--worktrees") ?? worktreeDir;
+  } catch (err) {
+    console.error((err as Error).message);
+    return 2;
   }
   if (args[0] === "check") return check(args.slice(1));
   if (args[0] === "init") return init(args[1]);
@@ -137,7 +160,7 @@ async function main(): Promise<number> {
     console.error(`Not a git repo: ${resolve(args[0] ?? process.cwd())}\nTip: git init && git commit --allow-empty -m init, or pi-board --demo`);
     return 1;
   }
-  const manager = new RunManager({ repo, ...(piCommand ? { piCommand } : {}) });
+  const manager = new RunManager({ repo, ...(piCommand ? { piCommand } : {}), ...(worktreeDir ? { worktreeDir } : {}) });
   try {
     const tookOver = manager.lock();
     if (tookOver) console.error(`Note: took over orphaned lock from PID ${tookOver.pid}.`);

@@ -79,8 +79,12 @@ export async function isClean(cwd: string): Promise<boolean> {
   return (await git(cwd, ["status", "--porcelain", "--untracked-files=no"])).trim() === "";
 }
 
-export function worktreePathFor(repo: string, runId: string): string {
-  return join(dirname(repo), `${basename(repo)}-run-${runId}`);
+/**
+ * Worktree of a run: `<dir>/<repo>-run-<id>`. dir defaults to the repo's parent directory;
+ * the repo name stays in the folder name, so one directory can hold runs of several repos.
+ */
+export function worktreePathFor(repo: string, runId: string, dir?: string): string {
+  return join(dir ?? dirname(repo), `${basename(repo)}-run-${runId}`);
 }
 
 export async function createWorktree(repo: string, path: string, branch: string, base: string): Promise<void> {

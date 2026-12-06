@@ -45,6 +45,17 @@ The default model and thinking level live in `~/.pi/agent/settings.json` (`defau
 
 Only one pi-board instance runs per repo (lock `.board/lock`); within it, any number of runs can run in parallel. For continuous operation or access from another machine, start pi-board in a herdr pane.
 
+### Where the worktrees live
+
+By default each run gets a worktree next to the repo (`../<repo>-run-<id>`). To keep the parent directory clean, choose another directory with `--worktrees <dir>` or the environment variable `PI_BOARD_WORKTREES` (the option wins):
+
+```bash
+node bin/pi-board.ts ~/my-repo --worktrees ~/worktrees     # ~/worktrees/my-repo-run-<id>
+PI_BOARD_WORKTREES=.worktrees node bin/pi-board.ts ~/my-repo   # inside the repo
+```
+
+Relative paths are relative to the repo; `--worktrees=<dir>` works too. A directory inside the repo is added to the repo's `info/exclude` (for `.` the pattern `/<repo>-run-*/`), so it does not appear as untracked. The setting applies to new runs; existing runs keep their worktree.
+
 ## Controls
 
 | Key | Effect |
@@ -278,9 +289,9 @@ Paths are relative to the worktree, i.e. to the repo. In a thread, nodes share o
 | `.board/runs/<id>.json` | state of the runs | no |
 | `.board/sessions/<id>/` | pi sessions of the runs (with subagent results) | no |
 | `.board/lock` | lock of the running instance | no |
-| `../<repo>-run-<id>/` | worktree of a run, branch `run/<id>` | own branch |
+| `../<repo>-run-<id>/` | worktree of a run, branch `run/<id>`; elsewhere with `--worktrees` (see [Where the worktrees live](#where-the-worktrees-live)) | own branch |
 
-pi-board excludes the three local entries via `.git/info/exclude`; the repo's `.gitignore` stays unchanged.
+pi-board excludes the local entries (`runs/`, `sessions/`, `lock`, `lock.takeover` and a worktree directory inside the repo) via `.git/info/exclude`; the repo's `.gitignore` stays unchanged.
 
 ## Architecture
 

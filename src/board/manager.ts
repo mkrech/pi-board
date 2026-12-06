@@ -1,9 +1,10 @@
 // RunManager: creates runs (worktree + state), starts the runners, stores the state under
 // .board/runs/<id>.json and keeps the live logs for watch.
 
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, appendFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WorkflowRunner } from "../engine/runner.ts";
 import { createRunState, prUrlOf } from "../engine/state.ts";
@@ -42,10 +43,20 @@ export interface ManagerOptions {
   /** Without git: no worktree, no merge (demo) */
   noGit?: boolean;
   piCommand?: string;
+  /**
+   * Directory for the worktrees of new runs (absolute, or relative to the repo). Default: next
+   * to the repo. Existing runs keep their worktree.
+   */
+  worktreeDir?: string;
 }
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const BUNDLED_WORKFLOWS = resolve(HERE, "../../examples/workflows");
+
+/** Escape gitignore pattern characters, so a repo name like "app[1]" matches literally */
+export function escapeGitignore(name: string): string {
+  return name.replace(/[\\*?[\]!#]/g, (c) => `\\${c}`);
+}
 
 /** Mark a run as interrupted; a running or waiting stage counts as cancelled */
 function markInterrupted(state: RunState): void {
@@ -86,6 +97,12 @@ export class RunManager {
     this.options = options;
     this.repo = options.repo;
     this.repoName = basename(options.repo);
+  }
+
+  /** Absolute directory for new worktrees, undefined = next to the repo */
+  get worktreeDir(): string | undefined {
+    const dir = this.options.worktreeDir;
+    return dir ? resolve(this.repo, dir) : undefined;
   }
 
   get boardDir(): string {
@@ -166,14 +183,35 @@ export class RunManager {
   private ensureExcludes(): void {
     if (this.options.noGit) return;
     try {
-      const exclude = join(this.repo, ".git", "info", "exclude");
-      if (existsSync(dirname(exclude))) {
-        const current = existsSync(exclude) ? readFileSync(exclude, "utf8") : "";
-        const missing = ["/.board/runs/", "/.board/sessions/", "/.board/lock"].filter((l) => !current.split("\n").includes(l));
-        if (missing.length > 0) appendFileSync(exclude, `${current.endsWith("\n") || !current ? "" : "\n"}${missing.join("\n")}\n`);
+      const exclude = this.excludeFile();
+      if (!exclude) return;
+      mkdirSync(dirname(exclude), { recursive: true });
+      const current = existsSync(exclude) ? readFileSync(exclude, "utf8") : "";
+      const wanted = ["/.board/runs/", "/.board/sessions/", "/.board/lock", "/.board/lock.takeover"];
+      // a worktree directory inside the repo must not show up as untracked in the main checkout
+      const dir = this.worktreeDir;
+      if (dir) {
+        const inside = relative(this.repo, dir);
+        if (inside === "") wanted.push(`/${escapeGitignore(this.repoName)}-run-*/`); // the repo root itself
+        else if (!inside.startsWith("..") && !isAbsolute(inside)) wanted.push(`/${inside.split(sep).map(escapeGitignore).join("/")}/`);
       }
+      const missing = wanted.filter((l) => !current.split("\n").includes(l));
+      if (missing.length > 0) appendFileSync(exclude, `${current.endsWith("\n") || !current ? "" : "\n"}${missing.join("\n")}\n`);
     } catch {
       // not critical
+    }
+  }
+
+  /**
+   * The repo's info/exclude. Asked from git instead of assuming <repo>/.git/info/exclude: in a
+   * linked worktree or with a separate git dir, .git is a file and the exclude lives elsewhere.
+   */
+  private excludeFile(): string | undefined {
+    try {
+      const path = execFileSync("git", ["rev-parse", "--git-path", "info/exclude"], { cwd: this.repo, encoding: "utf8" }).trim();
+      return path ? resolve(this.repo, path) : undefined;
+    } catch {
+      return undefined;
     }
   }
 
@@ -266,7 +304,12 @@ export class RunManager {
     if (!this.options.noGit) {
       if (!(await gitOps.hasCommits(this.repo))) throw new Error("The repo has no commit yet; please create an initial commit first");
       baseBranch = await gitOps.currentBranch(this.repo);
-      worktree = gitOps.worktreePathFor(this.repo, id);
+      const dir = this.worktreeDir;
+      if (dir) {
+        if (existsSync(dir) && !statSync(dir).isDirectory()) throw new Error(`The worktree directory is a file, not a directory: ${dir}`);
+        mkdirSync(dir, { recursive: true });
+      }
+      worktree = gitOps.worktreePathFor(this.repo, id, dir);
       await gitOps.createWorktree(this.repo, worktree, branch, baseBranch);
     }
 
