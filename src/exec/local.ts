@@ -8,13 +8,38 @@ import { commitAll, headCommit, tagHead } from "./git.ts";
 import { PiSession } from "./pi-rpc.ts";
 
 const MAX_OUTPUT = 200_000;
+/** Grace period between SIGTERM and SIGKILL when a command is stopped */
+export const KILL_GRACE_MS = 5_000;
 
 export function runShell(options: CommandOptions): Promise<CommandResult> {
   return new Promise((resolve) => {
     const [cmd, args] = options.language === "python" ? ["python3", ["-c", options.script]] : ["/bin/sh", ["-c", options.script]];
-    const child = spawn(cmd, args, { cwd: options.cwd, env: { ...process.env, ...options.env, PI_BOARD: "1" }, stdio: ["ignore", "pipe", "pipe"] });
+    // detached: own process group, so a timeout or cancel reaches everything the script started
+    // (npm test, gh pr checks, a nested sh). Killing only the shell would leave its children
+    // running, and they keep stdout/stderr open, so "close" would wait for them.
+    const child = spawn(cmd, args, {
+      cwd: options.cwd,
+      env: { ...process.env, ...options.env, PI_BOARD: "1" },
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: true,
+    });
     let output = "";
     let timedOut = false;
+    let killTimer: NodeJS.Timeout | undefined;
+    const signalGroup = (sig: NodeJS.Signals) => {
+      if (child.pid === undefined) return;
+      try {
+        process.kill(-child.pid, sig);
+      } catch {
+        // group already gone
+      }
+    };
+    const stop = () => {
+      if (killTimer) return;
+      signalGroup("SIGTERM");
+      killTimer = setTimeout(() => signalGroup("SIGKILL"), KILL_GRACE_MS);
+      killTimer.unref();
+    };
     const onData = (d: Buffer) => {
       const text = d.toString();
       output = (output + text).slice(-MAX_OUTPUT);
@@ -25,16 +50,18 @@ export function runShell(options: CommandOptions): Promise<CommandResult> {
     const timer = options.timeoutMs
       ? setTimeout(() => {
           timedOut = true;
-          child.kill("SIGTERM");
+          stop();
         }, options.timeoutMs)
       : undefined;
-    const onAbort = () => child.kill("SIGTERM");
-    options.signal.addEventListener("abort", onAbort, { once: true });
+    const onAbort = () => stop();
+    if (options.signal.aborted) stop();
+    else options.signal.addEventListener("abort", onAbort, { once: true });
     child.on("error", (err) => {
       output += `\n${err.message}`;
     });
     child.on("close", (code) => {
       if (timer) clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
       options.signal.removeEventListener("abort", onAbort);
       resolve({ exitCode: code, output, timedOut });
     });
